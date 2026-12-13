@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">InRange</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_alerts">Alerts</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_disconnect">Disconnect Wallet</string>
+    <string name="action_track_range">Track &amp; Guard Range</string>
+    <string name="action_open_dex">Open on DEX</string>
+    <string name="action_check_now">Check Now</string>
+    <string name="cd_settings">Preferences</string>
+    <string name="cd_refresh">Refresh live pool data</string>
+    <string name="cd_open_external">Open in browser</string>
+    <string name="cd_delete_position">Remove tracked position</string>
+    <string name="dialog_no_wallet_title">No Solana Wallet Found</string>
+    <string name="dialog_no_wallet_body">InRange connects locally via Mobile Wallet Adapter 2.0 to Phantom, Solflare, Jupiter Mobile, or Seeker Seed Vault. Install a compatible wallet to sign rebalance swaps.</string>
+    <string name="widget_description">Live Solana LP Range Heartbeat &amp; 1-tap Jupiter rebalance</string>
+    <string name="widget_brand">[•] InRange</string>
+    <string name="widget_status_live">LIVE</string>
+    <string name="widget_cd_refresh">Refresh widget</string>
+    <string name="widget_refresh_symbol">↻</string>
+    <string name="widget_empty_title">Track a Solana LP range</string>
+    <string name="widget_empty_subtitle">9 Solana DEXs · Live CoinGecko</string>
+    <string name="widget_empty_dash">—</string>
+    <string name="widget_empty_bounds">Tap to open Range Lab</string>
+    <string name="widget_action_swap">Swap</string>
+</resources>

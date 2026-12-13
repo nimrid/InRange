@@ -1,0 +1,6 @@
+{
+  "name": "InRange",
+  "description": "Consumer concentrated liquidity companion for Solana Seeker — live Range Heartbeat, 9 Solana DEXs, wallet LP scanner, protocol-aware Range Lab, Fee-vs-IL tracking, push alerts, and Jupiter MWA swaps powered by CoinGecko Analyst data.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
