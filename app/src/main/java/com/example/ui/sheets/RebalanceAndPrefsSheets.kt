@@ -587,14 +587,10 @@ fun PreferencesSheet(
   onSaveCluster: (com.example.solana.SolanaCluster) -> Unit,
   onSavePollInterval: (Int) -> Unit,
   onSaveDefaultDeposit: (Double) -> Unit,
-  onSaveProxyUrl: (String) -> Unit,
   onRunDiagnostic: () -> Unit,
   onDisconnectWallet: () -> Unit
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var proxyDraft by remember(uiState.session.proxyBaseUrl) {
-    mutableStateOf(uiState.session.proxyBaseUrl)
-  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -718,7 +714,7 @@ fun PreferencesSheet(
 
       HorizontalDivider(color = HairlineSubtle)
 
-      // CoinGecko Data Source & Proxy Diagnostics
+      // Market Data Connection & Diagnostics
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -726,7 +722,7 @@ fun PreferencesSheet(
           verticalAlignment = Alignment.CenterVertically
         ) {
           Text(
-            text = "CoinGecko Data Source",
+            text = "Market Data",
             style = MaterialTheme.typography.labelLarge,
             color = BoneWhite
           )
@@ -738,77 +734,33 @@ fun PreferencesSheet(
         }
 
         Text(
-          text = "Point to your Cloudflare Worker proxy so your CoinGecko Analyst API key stays off-device in production releases.",
+          text = "Live Solana LP feeds and pool analytics route automatically through InRange's managed Cloudflare gateway with zero API keys stored on your device.",
           style = MaterialTheme.typography.bodySmall,
           color = ZincSecondary
         )
 
-        OutlinedTextField(
-          value = proxyDraft,
-          onValueChange = { proxyDraft = it },
-          singleLine = true,
-          label = { Text("Backend Proxy Base URL (optional)", color = ZincMuted) },
-          placeholder = { Text("https://inrange-proxy.workers.dev", color = ZincMuted) },
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = BoneWhite,
-            unfocusedBorderColor = HairlineBorder,
-            focusedTextColor = BoneWhite,
-            unfocusedTextColor = BoneWhite,
-            focusedContainerColor = MatteBlack,
-            unfocusedContainerColor = MatteBlack,
-            cursorColor = BoneWhite
-          ),
+        OutlinedButton(
+          onClick = onRunDiagnostic,
+          enabled = !uiState.isRunningDiagnostic,
+          border = BorderStroke(1.dp, HairlineBorder),
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier
             .fillMaxWidth()
-            .testTag("proxy_url_input")
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .height(48.dp)
+            .testTag("test_coingecko_connection_button")
         ) {
-          Button(
-            onClick = { onSaveProxyUrl(proxyDraft) },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = BoneWhite,
-              contentColor = MatteBlack
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-              .weight(1f)
-              .height(48.dp)
-              .testTag("save_proxy_url_button")
-          ) {
-            Text(
-              text = "Save Source",
-              style = MaterialTheme.typography.labelLarge
+          if (uiState.isRunningDiagnostic) {
+            CircularProgressIndicator(
+              color = BoneWhite,
+              strokeWidth = 1.8.dp,
+              modifier = Modifier.size(16.dp)
             )
-          }
-
-          OutlinedButton(
-            onClick = onRunDiagnostic,
-            enabled = !uiState.isRunningDiagnostic,
-            border = BorderStroke(1.dp, HairlineBorder),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-              .weight(1f)
-              .height(48.dp)
-              .testTag("test_coingecko_connection_button")
-          ) {
-            if (uiState.isRunningDiagnostic) {
-              CircularProgressIndicator(
-                color = BoneWhite,
-                strokeWidth = 1.8.dp,
-                modifier = Modifier.size(16.dp)
-              )
-            } else {
-              Text(
-                text = "Test Connection",
-                style = MaterialTheme.typography.labelLarge,
-                color = BoneWhite
-              )
-            }
+          } else {
+            Text(
+              text = "Test Connection",
+              style = MaterialTheme.typography.labelLarge,
+              color = BoneWhite
+            )
           }
         }
 

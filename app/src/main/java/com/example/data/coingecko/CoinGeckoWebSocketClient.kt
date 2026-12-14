@@ -1,6 +1,5 @@
 package com.example.data.coingecko
 
-import com.example.BuildConfig
 import com.example.domain.LivePoolStatsSnapshot
 import com.example.domain.PoolTradeEvent
 import com.example.domain.StreamConnectionState
@@ -62,8 +61,16 @@ class CoinGeckoWebSocketClient(
     .build()
 ) {
   companion object {
-    private const val WS_ENDPOINT = "wss://stream.coingecko.com/v1"
-    private const val PLACEHOLDER_KEY = "MY_COINGECKO_API_KEY"
+    internal fun wsEndpointForProxy(proxyBaseUrl: String = CoinGeckoClient.DEFAULT_PROXY_BASE_URL): String {
+      val base = CoinGeckoClient.resolveProxyBaseUrl(proxyBaseUrl)
+      val wsBase = when {
+        base.startsWith("https://", ignoreCase = true) -> "wss://" + base.removePrefix("https://")
+        base.startsWith("http://", ignoreCase = true) -> "ws://" + base.removePrefix("http://")
+        else -> "wss://inrange-coingecko-proxy.aoki91460.workers.dev"
+      }
+      return "$wsBase/ws"
+    }
+
     private const val CHANNEL_TRADE = "OnchainTrade"
     private const val CHANNEL_OHLCV = "OnchainOHLCV"
     private const val CHANNEL_STATS = "OnchainPoolStats"
@@ -199,9 +206,7 @@ class CoinGeckoWebSocketClient(
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val lock = Any()
 
-  private val _connectionState = MutableStateFlow(
-    if (hasProKey()) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE
-  )
+  private val _connectionState = MutableStateFlow(StreamConnectionState.IDLE)
   val connectionState: StateFlow<StreamConnectionState> = _connectionState.asStateFlow()
 
   private val _events = MutableSharedFlow<CoinGeckoWsEvent>(
@@ -224,17 +229,12 @@ class CoinGeckoWebSocketClient(
   private val subscribedChannels = mutableSetOf<String>()
   private val confirmedChannels = mutableSetOf<String>()
 
-  private fun hasProKey(): Boolean {
-    val key = BuildConfig.coingecko_api_key.trim()
-    return key.isNotEmpty() && key != PLACEHOLDER_KEY
-  }
-
   fun setForegroundActive(active: Boolean) {
     synchronized(lock) {
       if (isForeground == active) return
       isForeground = active
       if (!active) {
-        disconnectLocked(targetState = if (hasProKey()) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE)
+        disconnectLocked(targetState = if (!authRejected) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE)
       } else {
         syncConnectionLocked()
       }
@@ -263,7 +263,7 @@ class CoinGeckoWebSocketClient(
 
       if (!isForeground) return
       if (trackedPools.isEmpty() && ohlcvPool == null) {
-        disconnectLocked(targetState = if (hasProKey()) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE)
+        disconnectLocked(targetState = if (!authRejected) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE)
         return
       }
       if (webSocket == null) {
@@ -294,7 +294,7 @@ class CoinGeckoWebSocketClient(
   }
 
   private fun syncConnectionLocked() {
-    if (!hasProKey() || authRejected) {
+    if (authRejected) {
       _connectionState.value = StreamConnectionState.UNAVAILABLE
       return
     }
@@ -315,8 +315,7 @@ class CoinGeckoWebSocketClient(
     }
 
     val request = Request.Builder()
-      .url(WS_ENDPOINT)
-      .header("x-cg-pro-api-key", BuildConfig.coingecko_api_key.trim())
+      .url(wsEndpointForProxy())
       .header("User-Agent", "InRange-Android/1.0")
       .build()
 
@@ -335,8 +334,8 @@ class CoinGeckoWebSocketClient(
   }
 
   private fun scheduleReconnectLocked() {
-    if (!isForeground || authRejected || !hasProKey() || (trackedPools.isEmpty() && ohlcvPool == null)) {
-      _connectionState.value = if (hasProKey() && !authRejected) {
+    if (!isForeground || authRejected || (trackedPools.isEmpty() && ohlcvPool == null)) {
+      _connectionState.value = if (!authRejected) {
         StreamConnectionState.IDLE
       } else {
         StreamConnectionState.UNAVAILABLE
@@ -495,7 +494,7 @@ class CoinGeckoWebSocketClient(
         if (code != 1000 && isForeground) {
           scheduleReconnectLocked()
         } else if (!isForeground) {
-          _connectionState.value = if (hasProKey()) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE
+          _connectionState.value = if (!authRejected) StreamConnectionState.IDLE else StreamConnectionState.UNAVAILABLE
         }
       }
     }
@@ -506,8 +505,8 @@ class CoinGeckoWebSocketClient(
         this@CoinGeckoWebSocketClient.webSocket = null
         subscribedChannels.clear()
         confirmedChannels.clear()
-        if (response != null && (response.code == 401 || response.code == 403)) {
-          // Auth failed (e.g., key not enabled for WS) — stop retrying and fall back cleanly to REST
+        if (response != null && response.code in listOf(401, 403, 404, 405, 426)) {
+          // Proxy /ws route unavailable or tier lacks WS access — stop retrying and stay cleanly on REST
           authRejected = true
           _connectionState.value = StreamConnectionState.UNAVAILABLE
           return

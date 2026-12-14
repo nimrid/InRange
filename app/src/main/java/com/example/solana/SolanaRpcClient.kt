@@ -60,16 +60,42 @@ class SolanaRpcClient(
     )
   }
 
+  @Volatile
+  private var proxyRpcUnavailable: Boolean = false
+
   private suspend fun rpcCall(
     rpcUrl: String,
     method: String,
     params: JSONArray = JSONArray()
   ): Result<JSONObject> = withContext(Dispatchers.IO) {
+    val isManagedProxyRpc = rpcUrl.trim().trimEnd('/').endsWith("/solana-rpc")
+    val targetUrl = if (isManagedProxyRpc && proxyRpcUnavailable) {
+      SolanaCluster.MAINNET.defaultRpcUrl
+    } else {
+      rpcUrl.trim()
+    }
+    val primary = executeSingleRpc(targetUrl, method, params)
+    if (isManagedProxyRpc && !proxyRpcUnavailable && primary.isFailure) {
+      val msg = primary.exceptionOrNull()?.message.orEmpty()
+      if (msg.contains("PROXY_RPC_UNAVAILABLE")) {
+        proxyRpcUnavailable = true
+        return@withContext executeSingleRpc(SolanaCluster.MAINNET.defaultRpcUrl, method, params)
+      }
+    }
+    primary
+  }
+
+  private fun executeSingleRpc(
+    rpcUrl: String,
+    method: String,
+    params: JSONArray
+  ): Result<JSONObject> {
     val parsedUrl = rpcUrl.trim().toHttpUrlOrNull()
     if (parsedUrl == null || (parsedUrl.scheme != "https" && parsedUrl.scheme != "http")) {
-      return@withContext Result.failure(IOException("Invalid Solana RPC URL configured."))
+      return Result.failure(IOException("Invalid Solana RPC URL configured."))
     }
-    try {
+    val isManagedProxyRpc = rpcUrl.trim().trimEnd('/').endsWith("/solana-rpc")
+    return try {
       val payload = JSONObject().apply {
         put("jsonrpc", "2.0")
         put("id", 1)
@@ -85,7 +111,10 @@ class SolanaRpcClient(
       httpClient.newCall(request).execute().use { response ->
         val bodyStr = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
-          return@withContext Result.failure(IOException(friendlyRpcHttpError(response.code)))
+          if (isManagedProxyRpc && response.code in listOf(403, 404, 405)) {
+            return Result.failure(IOException("PROXY_RPC_UNAVAILABLE"))
+          }
+          return Result.failure(IOException(friendlyRpcHttpError(response.code)))
         }
         val json = JSONObject(bodyStr)
         if (json.has("error") && !json.isNull("error")) {
@@ -99,7 +128,7 @@ class SolanaRpcClient(
               "Invalid Solana address or account parameter."
             else -> "Solana RPC node could not complete the request."
           }
-          return@withContext Result.failure(IOException(friendly))
+          return Result.failure(IOException(friendly))
         }
         Result.success(json)
       }

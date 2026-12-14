@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.coingecko.CoinGeckoClient
 import com.example.solana.SolanaCluster
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -33,15 +34,14 @@ data class PersistedWalletSession(
   val pollIntervalMinutes: Int = 15,
   val defaultDepositUsd: Double = 1000.0
 ) {
+  val effectiveProxyBaseUrl: String
+    get() = CoinGeckoClient.resolveProxyBaseUrl(proxyBaseUrl)
+
   val effectiveRpcUrl: String
-    get() {
-      if (cluster == SolanaCluster.MAINNET) {
-        val secretRpc = runCatching { com.example.BuildConfig.solana_rpc_url.trim() }
-          .getOrDefault("")
-          .takeIf { it.startsWith("http://") || it.startsWith("https://") }
-        if (secretRpc != null) return secretRpc
-      }
-      return cluster.defaultRpcUrl
+    get() = if (cluster == SolanaCluster.MAINNET) {
+      "$effectiveProxyBaseUrl/solana-rpc"
+    } else {
+      cluster.defaultRpcUrl
     }
 }
 

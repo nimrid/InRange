@@ -82,7 +82,7 @@ class InRangeWidgetProvider : AppWidgetProvider() {
         val livePools = if (positions.isNotEmpty()) {
           cgClient.fetchPoolsByAddresses(
             poolAddresses = positions.map { it.poolAddress },
-            proxyBaseUrl = session.proxyBaseUrl,
+            proxyBaseUrl = session.effectiveProxyBaseUrl,
             forceRefresh = true
           ).getOrDefault(emptyMap())
         } else emptyMap()

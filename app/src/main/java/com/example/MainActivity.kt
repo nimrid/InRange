@@ -497,7 +497,6 @@ private fun InRangeAppRoot(
       onSaveCluster = viewModel::saveCluster,
       onSavePollInterval = viewModel::savePollInterval,
       onSaveDefaultDeposit = viewModel::saveDefaultDepositUsd,
-      onSaveProxyUrl = viewModel::saveProxyBaseUrl,
       onRunDiagnostic = viewModel::runCoinGeckoDiagnostic,
       onDisconnectWallet = { viewModel.disconnectWallet(activityResultSender) }
     )

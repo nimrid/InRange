@@ -1,6 +1,5 @@
 package com.example.data.coingecko
 
-import com.example.BuildConfig
 import com.example.domain.DexProtocol
 import com.example.domain.LpMathEngine
 import com.example.domain.OhlcvCandle
@@ -30,9 +29,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class CoinGeckoTransportMode(val label: String) {
-  BACKEND_PROXY("Backend Proxy"),
-  SECRETS_ANALYST("Analyst Key (Pro)"),
-  PUBLIC_FALLBACK("Public Keyless")
+  BACKEND_PROXY("Cloudflare Proxy"),
+  PUBLIC_FALLBACK("Public Fallback")
 }
 
 data class EndpointCheck(
@@ -52,10 +50,9 @@ data class CoinGeckoDiagnostic(
 )
 
 /**
- * CoinGecko On-Chain & Analyst API client with 3-tier resilient transport resolution:
- * 1. Backend Proxy URL (Production — zero API keys in APK)
- * 2. BuildConfig.coingecko_api_key fallback (Dev testing against pro-api.coingecko.com)
- * 3. Public GeckoTerminal v2 fallback (Automatic failover if proxy/key errors or is absent)
+ * CoinGecko On-Chain & Analyst API client with 2-tier resilient transport resolution:
+ * 1. Managed Cloudflare Worker Proxy (Default — zero API keys in APK)
+ * 2. Public GeckoTerminal v2 fallback (Automatic failover if proxy errors on public endpoints)
  */
 class CoinGeckoClient(
   private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -65,12 +62,16 @@ class CoinGeckoClient(
     .build()
 ) {
   companion object {
-    private const val PRO_BASE = "https://pro-api.coingecko.com/api/v3"
+    const val DEFAULT_PROXY_BASE_URL = "https://inrange-coingecko-proxy.aoki91460.workers.dev"
     private const val PUBLIC_GT_BASE = "https://api.geckoterminal.com/api/v2"
-    private const val PLACEHOLDER_KEY = "MY_COINGECKO_API_KEY"
     private const val USER_AGENT = "InRange-Android/1.0"
     private const val USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
     private const val USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+
+    fun resolveProxyBaseUrl(proxyBaseUrl: String): String {
+      val trimmed = proxyBaseUrl.trim().trimEnd('/')
+      return trimmed.ifBlank { DEFAULT_PROXY_BASE_URL }
+    }
 
     internal fun parseIsoTimestampMillis(raw: String): Long {
       if (raw.isBlank()) return System.currentTimeMillis()
@@ -173,26 +174,18 @@ class CoinGeckoClient(
   private var discoveredDexSlugs: Map<DexProtocol, String>? = null
 
   fun activeTransportMode(proxyBaseUrl: String): CoinGeckoTransportMode {
-    val cleanProxy = proxyBaseUrl.trim().trimEnd('/')
+    val cleanProxy = resolveProxyBaseUrl(proxyBaseUrl)
     if (cleanProxy.startsWith("http://") || cleanProxy.startsWith("https://")) {
       return CoinGeckoTransportMode.BACKEND_PROXY
-    }
-    if (hasValidDevSecretKey()) {
-      return CoinGeckoTransportMode.SECRETS_ANALYST
     }
     return CoinGeckoTransportMode.PUBLIC_FALLBACK
   }
 
-  private fun hasValidDevSecretKey(): Boolean {
-    val key = BuildConfig.coingecko_api_key.trim()
-    return key.isNotEmpty() && key != PLACEHOLDER_KEY
-  }
-
   private fun friendlyHttpError(mode: CoinGeckoTransportMode, code: Int): String = when (code) {
     401, 403 -> if (mode == CoinGeckoTransportMode.BACKEND_PROXY) {
-      "Your backend proxy rejected the request — check your proxy URL in Preferences."
+      "Market data proxy rejected the request — try again shortly."
     } else {
-      "CoinGecko rejected the API key — check your key or switch to a proxy in Preferences."
+      "CoinGecko rejected the request — try again shortly."
     }
     404 -> "Pool or token was not found on CoinGecko."
     429 -> "CoinGecko rate limit reached — wait a few seconds and retry."
@@ -215,39 +208,32 @@ class CoinGeckoClient(
   ): Request {
     val cleanPath = if (onchainRelativePath.startsWith("/")) onchainRelativePath else "/$onchainRelativePath"
 
-    val (url, headerKey) = when (mode) {
+    val url = when (mode) {
       CoinGeckoTransportMode.BACKEND_PROXY -> {
-        val base = proxyBaseUrl.trim().trimEnd('/')
+        val base = resolveProxyBaseUrl(proxyBaseUrl)
         val fullBase = if (base.endsWith("/api/v3")) base else "$base/api/v3"
-        "$fullBase/onchain$cleanPath" to null
-      }
-
-      CoinGeckoTransportMode.SECRETS_ANALYST -> {
-        "$PRO_BASE/onchain$cleanPath" to BuildConfig.coingecko_api_key.trim()
+        "$fullBase/onchain$cleanPath"
       }
 
       CoinGeckoTransportMode.PUBLIC_FALLBACK -> {
-        "$PUBLIC_GT_BASE$cleanPath" to null
+        "$PUBLIC_GT_BASE$cleanPath"
       }
     }
 
     val parsedUrl = url.toHttpUrlOrNull()
-      ?: throw IOException("Invalid CoinGecko proxy URL — check Preferences.")
+      ?: throw IOException("Invalid market data endpoint configuration.")
 
-    val builder = Request.Builder()
+    return Request.Builder()
       .url(parsedUrl)
       .header("Accept", "application/json")
       .header("User-Agent", USER_AGENT)
-    if (headerKey != null) {
-      builder.header("x-cg-pro-api-key", headerKey)
-    }
-    return builder.build()
+      .build()
   }
 
   /**
    * Executes a CoinGecko On-Chain GET request with TTL caching and automatic transport failover.
-   * For public-compatible endpoints (pools, dexes, ohlcv, search, simple prices), if the primary
-   * transport fails with a network/auth/rate-limit error, falls back transparently to the next tier.
+   * For public-compatible endpoints (pools, dexes, ohlcv, search, simple prices), if the managed
+   * proxy fails with a network/rate-limit error, falls back transparently to public GeckoTerminal.
    */
   private suspend fun getJson(
     onchainRelativePath: String,
@@ -256,8 +242,9 @@ class CoinGeckoClient(
     forceRefresh: Boolean = false,
     allowPublicFallback: Boolean = true
   ): Result<JSONObject> = withContext(Dispatchers.IO) {
-    val primaryMode = activeTransportMode(proxyBaseUrl)
-    val cacheKey = "${primaryMode.name}|${proxyBaseUrl.trim()}|$onchainRelativePath"
+    val resolvedProxy = resolveProxyBaseUrl(proxyBaseUrl)
+    val primaryMode = activeTransportMode(resolvedProxy)
+    val cacheKey = "${primaryMode.name}|$resolvedProxy|$onchainRelativePath"
     val now = System.currentTimeMillis()
     if (!forceRefresh && cacheTtlSeconds > 0L) {
       val hit = responseCache[cacheKey]
@@ -268,9 +255,6 @@ class CoinGeckoClient(
 
     val modesToTry = buildList {
       add(primaryMode)
-      if (primaryMode == CoinGeckoTransportMode.BACKEND_PROXY && hasValidDevSecretKey()) {
-        add(CoinGeckoTransportMode.SECRETS_ANALYST)
-      }
       if (allowPublicFallback && primaryMode != CoinGeckoTransportMode.PUBLIC_FALLBACK) {
         add(CoinGeckoTransportMode.PUBLIC_FALLBACK)
       }

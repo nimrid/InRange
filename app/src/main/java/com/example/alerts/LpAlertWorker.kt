@@ -31,7 +31,7 @@ class LpAlertWorker(
     )
 
     val summary = evaluator.evaluateAll(
-      proxyBaseUrl = session.proxyBaseUrl,
+      proxyBaseUrl = session.effectiveProxyBaseUrl,
       ignoreCooldown = false
     )
     runCatching { InRangeWidgetProvider.requestWidgetRefresh(applicationContext) }

@@ -159,5 +159,24 @@ class CoinGeckoStreamAndParsersTest {
     assertFalse(com.example.solana.Base58.isValidSolanaPublicKey("not-a-mint&amount=1"))
     assertFalse(com.example.solana.Base58.isValidSolanaPublicKey(""))
   }
+
+  @Test
+  fun managedCloudflareProxy_defaultsOutOfTheBoxForRestWsAndSolanaRpc() {
+    val expectedBase = "https://inrange-coingecko-proxy.aoki91460.workers.dev"
+    assertEquals(expectedBase, CoinGeckoClient.resolveProxyBaseUrl(""))
+    assertEquals(expectedBase, CoinGeckoClient.resolveProxyBaseUrl("   "))
+    assertEquals(CoinGeckoTransportMode.BACKEND_PROXY, CoinGeckoClient().activeTransportMode(""))
+    assertEquals(
+      "wss://inrange-coingecko-proxy.aoki91460.workers.dev/ws",
+      CoinGeckoWebSocketClient.wsEndpointForProxy("")
+    )
+
+    val mainnetSession = com.example.wallet.PersistedWalletSession()
+    assertEquals(expectedBase, mainnetSession.effectiveProxyBaseUrl)
+    assertEquals("$expectedBase/solana-rpc", mainnetSession.effectiveRpcUrl)
+
+    val devnetSession = mainnetSession.copy(cluster = com.example.solana.SolanaCluster.DEVNET)
+    assertEquals(com.example.solana.SolanaCluster.DEVNET.defaultRpcUrl, devnetSession.effectiveRpcUrl)
+  }
 }
 

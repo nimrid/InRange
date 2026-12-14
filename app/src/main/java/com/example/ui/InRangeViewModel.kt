@@ -59,7 +59,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -201,7 +200,7 @@ data class InRangeUiState(
   val isBusyMwa: Boolean = false,
   val busyMwaLabel: String? = null,
   val poolsError: String? = null,
-  val transportMode: CoinGeckoTransportMode = CoinGeckoTransportMode.PUBLIC_FALLBACK,
+  val transportMode: CoinGeckoTransportMode = CoinGeckoTransportMode.BACKEND_PROXY,
   val diagnosticResult: CoinGeckoDiagnostic? = null,
   val isRunningDiagnostic: Boolean = false,
   val hasNotificationPermission: Boolean = true,
@@ -390,14 +389,14 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
         .distinctUntilChanged()
         .collect { persisted ->
           val prev = _uiState.value.session
-          val mode = coinGeckoClient.activeTransportMode(persisted.proxyBaseUrl)
+          val mode = coinGeckoClient.activeTransportMode(persisted.effectiveProxyBaseUrl)
           _uiState.update { it.copy(session = persisted, transportMode = mode) }
 
           runCatching {
             LpAlertWorker.schedule(appContext, persisted.pollIntervalMinutes)
           }
 
-          val proxyChanged = prev.proxyBaseUrl != persisted.proxyBaseUrl
+          val proxyChanged = prev.effectiveProxyBaseUrl != persisted.effectiveProxyBaseUrl
           if (proxyChanged || (_uiState.value.discoverPools.isEmpty() && !_uiState.value.isLoadingPools)) {
             refreshDiscoverPools(forceRefresh = proxyChanged)
           }
@@ -742,7 +741,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     if (protocol != DexProtocol.ALL &&
       _uiState.value.discoverPools.count { it.dexProtocol == protocol } < 25
     ) {
-      val proxy = _uiState.value.session.proxyBaseUrl
+      val proxy = _uiState.value.session.effectiveProxyBaseUrl
       viewModelScope.launch {
         _uiState.update { it.copy(isLoadingPools = true) }
         val p1Def = async {
@@ -801,7 +800,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     forceRefresh: Boolean
   ) {
     screenerJob?.cancel()
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     screenerJob = viewModelScope.launch {
       _uiState.update { it.copy(isLoadingScreener = true) }
       val page1Def = async {
@@ -868,7 +867,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     if (snap.isLoadingMorePools || !snap.canLoadMoreDiscoverPools) return
     val preset = snap.selectedScreenerPreset
     val protocol = snap.selectedDexFilter
-    val proxy = snap.session.proxyBaseUrl
+    val proxy = snap.session.effectiveProxyBaseUrl
 
     loadMoreJob?.cancel()
     loadMoreJob = viewModelScope.launch {
@@ -997,7 +996,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     searchJob = viewModelScope.launch {
       delay(350L)
       _uiState.update { it.copy(isSearchingPools = true) }
-      val proxy = _uiState.value.session.proxyBaseUrl
+      val proxy = _uiState.value.session.effectiveProxyBaseUrl
       val res = coinGeckoClient.searchSolanaPools(trimmed, proxy).getOrDefault(emptyList())
       if (res.isNotEmpty()) {
         _livePoolsMap.update { existing -> existing + res.associateBy { it.poolAddress } }
@@ -1036,7 +1035,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
       _uiState.update { it.copy(screenerPage = 1, screenerHasMore = true, isLoadingMorePools = false) }
       loadScreenerPreset(activePreset, _uiState.value.selectedDexFilter, forceRefresh = forceRefresh)
     }
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       _uiState.update {
         it.copy(
@@ -1086,7 +1085,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     viewModelScope.launch {
       val positions = repository.getAllPositionsOnce()
       if (positions.isEmpty()) return@launch
-      val proxy = _uiState.value.session.proxyBaseUrl
+      val proxy = _uiState.value.session.effectiveProxyBaseUrl
       val map = coinGeckoClient.fetchPoolsByAddresses(
         poolAddresses = positions.map { it.poolAddress },
         proxyBaseUrl = proxy,
@@ -1097,7 +1096,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun runLiveAlertCheckNow() {
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       _uiState.update { it.copy(isCheckingAlerts = true) }
       val summary = alertEvaluator.evaluateAll(proxyBaseUrl = proxy, ignoreCooldown = true)
@@ -1207,7 +1206,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   private fun loadRangeLabData(pool: PoolOpportunity, timeframe: String) {
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       val candlesDef = async {
         coinGeckoClient.fetchPoolOhlcv(pool.poolAddress, timeframe, proxy)
@@ -1290,7 +1289,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   fun setRangeLabTradeMinVolume(minVolumeUsd: Double) {
     val lab = _uiState.value.rangeLab ?: return
     val targetPool = lab.pool.poolAddress
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     _uiState.update {
       it.copy(
         rangeLab = lab.copy(
@@ -1326,7 +1325,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     val targetPool = lab.pool.poolAddress
     _uiState.update { it.copy(rangeLab = lab.copy(timeframe = timeframe, isLoadingChart = true)) }
     syncWebSocketSubscriptions()
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       val candles = coinGeckoClient.fetchPoolOhlcv(targetPool, timeframe, proxy)
         .getOrDefault(emptyList())
@@ -1517,7 +1516,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     }
     val session = _uiState.value.session
     val rpcUrl = session.effectiveRpcUrl
-    val proxy = session.proxyBaseUrl
+    val proxy = session.effectiveProxyBaseUrl
 
     viewModelScope.launch {
       _uiState.update { cur ->
@@ -1708,7 +1707,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     updateSearchQuery(query)
 
     if (base58Match != null) {
-      val proxy = _uiState.value.session.proxyBaseUrl
+      val proxy = _uiState.value.session.effectiveProxyBaseUrl
       viewModelScope.launch {
         showToast("Inspecting shared Solana address via CoinGecko...")
         val exactPool = coinGeckoClient.fetchPoolByAddress(base58Match, proxy).getOrNull()
@@ -2174,7 +2173,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     val session = _uiState.value.session
     val address = session.publicKeyBase58 ?: return
     val rpcUrl = session.effectiveRpcUrl
-    val proxy = session.proxyBaseUrl
+    val proxy = session.effectiveProxyBaseUrl
 
     viewModelScope.launch {
       val solDef = async { rpcClient.getBalance(address, rpcUrl) }
@@ -2241,7 +2240,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
       }
     }.distinct()
     if (mints.isEmpty()) return
-    val proxy = state.session.proxyBaseUrl
+    val proxy = state.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       _uiState.update { it.copy(isLoadingWalletPools = true) }
       val pools = coinGeckoClient.fetchPoolsForWalletTokens(mints, proxy).getOrDefault(emptyList())
@@ -2258,21 +2257,6 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   // ---- Preferences & Proxy Diagnostics ----
-
-  fun saveProxyBaseUrl(url: String) {
-    val cleaned = url.trim().trimEnd('/')
-    if (cleaned.isNotEmpty()) {
-      val parsed = cleaned.toHttpUrlOrNull()
-      if (parsed == null || (parsed.scheme != "https" && parsed.scheme != "http")) {
-        showToast("Enter a valid https:// proxy URL", isError = true)
-        return
-      }
-    }
-    viewModelScope.launch {
-      sessionStore.setProxyBaseUrl(cleaned)
-      showToast(if (cleaned.isEmpty()) "Using default CoinGecko transport" else "Backend proxy URL saved")
-    }
-  }
 
   fun savePollInterval(minutes: Int) {
     viewModelScope.launch {
@@ -2330,7 +2314,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun runCoinGeckoDiagnostic() {
-    val proxy = _uiState.value.session.proxyBaseUrl
+    val proxy = _uiState.value.session.effectiveProxyBaseUrl
     viewModelScope.launch {
       _uiState.update { it.copy(isRunningDiagnostic = true, diagnosticResult = null) }
       val diag = coinGeckoClient.runDiagnosticPing(proxy)
