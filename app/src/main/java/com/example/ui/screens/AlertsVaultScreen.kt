@@ -21,12 +21,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -71,7 +70,6 @@ import com.example.ui.theme.MonoCaptionStyle
 import com.example.ui.theme.SignalAmber
 import com.example.ui.theme.SignalAmberBg
 import com.example.ui.theme.SignalGreen
-import com.example.ui.theme.SignalGreenBg
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SignalRedBg
 import com.example.ui.theme.ZincMuted
@@ -79,6 +77,7 @@ import com.example.ui.theme.ZincSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun AlertsVaultScreen(
@@ -88,14 +87,22 @@ fun AlertsVaultScreen(
   onSendTestAlert: () -> Unit,
   onTogglePositionAlert: (Long, Boolean) -> Unit,
   onDeletePosition: (Long) -> Unit,
+  onOpenGuard: (EnrichedPosition) -> Unit,
+  onOpenDiscover: () -> Unit,
+  onOpenWalletScan: () -> Unit,
   onOpenRebalanceForAlert: (AlertEventEntity) -> Unit,
   onClearAlertHistory: () -> Unit,
-  onConnectMwa: () -> Unit,
-  onSignInSiws: () -> Unit,
   onQuickSolUsdcSwap: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val timeFmt = remember { SimpleDateFormat("MMM d · HH:mm", Locale.US) }
+  val armedCount = remember(uiState.enrichedPositions) {
+    uiState.enrichedPositions.count { !it.entity.isClosedOnChain && it.entity.alertsEnabled }
+  }
+  val pausedCount = remember(uiState.enrichedPositions) {
+    uiState.enrichedPositions.count { !it.entity.isClosedOnChain && !it.entity.alertsEnabled }
+  }
+  val hasArmedGuards = armedCount > 0
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -108,53 +115,48 @@ fun AlertsVaultScreen(
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+      // Clean, uncramped Header: title + single-line subtitle on left, single Check Now CTA on right
       item(key = "alerts_header") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
               Text(
-                text = "Alerts & Vault",
+                text = "Alerts",
                 style = MaterialTheme.typography.headlineMedium,
-                color = BoneWhite
+                color = BoneWhite,
+                maxLines = 1
               )
               Text(
-                text = "Background checks every ${uiState.session.pollIntervalMinutes}m",
+                text = "Checks every ${uiState.session.pollIntervalMinutes}m in background",
                 style = MaterialTheme.typography.bodySmall,
-                color = ZincMuted
+                color = ZincMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedButton(
-                onClick = onSendTestAlert,
-                modifier = Modifier
-                  .height(42.dp)
-                  .testTag("alerts_test_push_button"),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, HairlineBorder),
-                contentPadding = PaddingValues(horizontal = 12.dp)
-              ) {
-                Text(
-                  text = "Test Push",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = BoneWhite
-                )
-              }
+
+            if (hasArmedGuards) {
               Button(
                 onClick = onCheckNow,
                 enabled = !uiState.isCheckingAlerts,
                 modifier = Modifier
-                  .height(42.dp)
+                  .height(48.dp)
                   .testTag("alerts_check_now_button"),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                   containerColor = BoneWhite,
                   contentColor = MatteBlack
                 ),
-                contentPadding = PaddingValues(horizontal = 14.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp)
               ) {
                 if (uiState.isCheckingAlerts) {
                   CircularProgressIndicator(
@@ -168,15 +170,65 @@ fun AlertsVaultScreen(
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                   )
-                  Spacer(Modifier.width(5.dp))
+                  Spacer(Modifier.width(6.dp))
                   Text(stringResource(R.string.action_check_now), fontWeight = FontWeight.SemiBold)
                 }
               }
+            } else {
+              OutlinedButton(
+                onClick = onCheckNow,
+                enabled = false,
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("alerts_check_now_button"),
+                shape = CircleShape,
+                border = BorderStroke(1.dp, HairlineSubtle),
+                contentPadding = PaddingValues(horizontal = 14.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.NotificationsNone,
+                  contentDescription = null,
+                  tint = ZincMuted,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.action_check_now),
+                  color = ZincMuted,
+                  style = MaterialTheme.typography.labelLarge
+                )
+              }
+            }
+          }
+
+          // Quiet test-push utility shown only after notifications are enabled
+          if (uiState.hasNotificationPermission) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text(
+                text = "Push notifications enabled",
+                style = MaterialTheme.typography.labelSmall,
+                color = SignalGreen
+              )
+              Text(
+                text = "Send test push",
+                style = MaterialTheme.typography.labelMedium,
+                color = ZincSecondary,
+                modifier = Modifier
+                  .testTag("alerts_test_push_button")
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable(onClick = onSendTestAlert)
+                  .padding(horizontal = 8.dp, vertical = 6.dp)
+              )
             }
           }
         }
       }
 
+      // Single clear emerald CTA when notification permission is off
       if (!uiState.hasNotificationPermission) {
         item(key = "notif_permission_card") {
           MatteCard {
@@ -192,12 +244,12 @@ fun AlertsVaultScreen(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
               ) {
                 Text(
-                  text = "Turn on push notifications",
+                  text = "Turn on notifications",
                   style = MaterialTheme.typography.titleSmall,
                   color = BoneWhite
                 )
                 Text(
-                  text = "Get woken up the moment price exits your LP range or pool TVL drops.",
+                  text = "Get notified when price nears or exits your range, or pool TVL drops.",
                   style = MaterialTheme.typography.bodySmall,
                   color = ZincSecondary
                 )
@@ -206,7 +258,7 @@ fun AlertsVaultScreen(
               Button(
                 onClick = onRequestNotificationPermission,
                 modifier = Modifier
-                  .height(42.dp)
+                  .height(48.dp)
                   .testTag("enable_push_notifications_button"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -221,34 +273,96 @@ fun AlertsVaultScreen(
         }
       }
 
-      // Armed Guards section
+      // Armed Guards section (accurate active count + tap-to-edit)
       item(key = "armed_guards_title") {
-        Text(
-          text = "Armed Range Guards (${uiState.enrichedPositions.size})",
-          style = MaterialTheme.typography.titleLarge,
-          color = BoneWhite
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Armed Guards ($armedCount)",
+            style = MaterialTheme.typography.titleLarge,
+            color = BoneWhite
+          )
+          if (pausedCount > 0) {
+            Text(
+              text = "$pausedCount paused",
+              style = MaterialTheme.typography.labelSmall,
+              color = ZincMuted
+            )
+          }
+        }
       }
 
       if (uiState.enrichedPositions.isEmpty()) {
         item(key = "no_guards") {
           MatteCard {
-            Row(
-              modifier = Modifier.padding(18.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-              Icon(
-                imageVector = Icons.Default.NotificationsNone,
-                contentDescription = null,
-                tint = ZincMuted,
-                modifier = Modifier.size(22.dp)
-              )
-              Text(
-                text = "Open any pool on Discover and tap Track & Guard Range to arm background range & liquidity alerts.",
-                style = MaterialTheme.typography.bodySmall,
-                color = ZincSecondary
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.NotificationsNone,
+                  contentDescription = null,
+                  tint = ZincMuted,
+                  modifier = Modifier.size(22.dp)
+                )
+                Text(
+                  text = "Pick any pool on Discover and tap Guard Range, or scan a wallet to monitor live LP positions.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = ZincSecondary
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                Button(
+                  onClick = onOpenDiscover,
+                  modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("alerts_empty_explore_button"),
+                  shape = RoundedCornerShape(12.dp),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = BoneWhite,
+                    contentColor = MatteBlack
+                  )
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Explore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text("Explore Pools", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                }
+                OutlinedButton(
+                  onClick = onOpenWalletScan,
+                  modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("alerts_empty_scan_wallet_button"),
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, HairlineBorder)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.QrCodeScanner,
+                    contentDescription = null,
+                    tint = BoneWhite,
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text("Scan Wallet", color = BoneWhite, maxLines = 1)
+                }
+              }
             }
           }
         }
@@ -256,13 +370,14 @@ fun AlertsVaultScreen(
         items(uiState.enrichedPositions, key = { "guard_${it.entity.id}" }) { pos ->
           ArmedGuardRow(
             position = pos,
+            onOpen = { onOpenGuard(pos) },
             onToggle = { enabled -> onTogglePositionAlert(pos.entity.id, enabled) },
             onDelete = { onDeletePosition(pos.entity.id) }
           )
         }
       }
 
-      // Triggered Alerts Timeline
+      // Recent Alerts Timeline
       item(key = "triggered_header") {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -289,7 +404,7 @@ fun AlertsVaultScreen(
         item(key = "no_triggered_alerts") {
           MatteCard {
             Text(
-              text = "No breaches detected yet. Triggered range exits, IL spikes, and TVL drain warnings appear here with one-tap Jupiter rebalance.",
+              text = "No alerts yet. Range exits, IL spikes, and TVL drops appear here with one-tap Jupiter rebalance.",
               style = MaterialTheme.typography.bodySmall,
               color = ZincMuted,
               modifier = Modifier.padding(18.dp)
@@ -306,22 +421,21 @@ fun AlertsVaultScreen(
         }
       }
 
-      // MWA Wallet & Quick Rebalance Vault
-      item(key = "vault_header") {
-        Text(
-          text = "Solana Wallet & Swap",
-          style = MaterialTheme.typography.titleLarge,
-          color = BoneWhite
-        )
-      }
-
-      item(key = "mwa_vault_card") {
-        MwaVaultCard(
-          uiState = uiState,
-          onConnectMwa = onConnectMwa,
-          onSignInSiws = onSignInSiws,
-          onQuickSwap = onQuickSolUsdcSwap
-        )
+      // Connected Wallet Balances & Quick Rebalance (shown only when a wallet is actually connected)
+      if (uiState.isMwaConnected) {
+        item(key = "vault_header") {
+          Text(
+            text = "Connected Wallet",
+            style = MaterialTheme.typography.titleLarge,
+            color = BoneWhite
+          )
+        }
+        item(key = "mwa_vault_card") {
+          ConnectedWalletSummaryCard(
+            uiState = uiState,
+            onQuickSwap = onQuickSolUsdcSwap
+          )
+        }
       }
 
       item(key = "alerts_bottom_pad") {
@@ -334,6 +448,7 @@ fun AlertsVaultScreen(
 @Composable
 private fun ArmedGuardRow(
   position: EnrichedPosition,
+  onOpen: () -> Unit,
   onToggle: (Boolean) -> Unit,
   onDelete: () -> Unit
 ) {
@@ -341,16 +456,37 @@ private fun ArmedGuardRow(
   val protocol = DexProtocol.fromDexId(entity.dexId)
   val (fg, bg) = rangeStatusColors(position.evaluation.status)
 
-  MatteCard {
+  val edgeLabel = if (entity.nearEdgeBufferPct > 0.0) {
+    "Edge ${entity.nearEdgeBufferPct.roundToInt()}%"
+  } else {
+    "Edge off"
+  }
+  val ilLabel = if (entity.maxIlAlertPct > 0.0) {
+    "IL ${entity.maxIlAlertPct.roundToInt()}%"
+  } else {
+    "IL off"
+  }
+  val tvlLabel = if (entity.minLiquidityFloorUsd > 0.0) {
+    "TVL ≥ ${LpFormat.usdCompact(entity.minLiquidityFloorUsd)}"
+  } else {
+    "TVL off"
+  }
+
+  MatteCard(
+    onClick = onOpen,
+    modifier = Modifier.testTag("armed_guard_card_${entity.id}")
+  ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
+        .padding(start = 16.dp, end = 6.dp, top = 14.dp, bottom = 14.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically
     ) {
       Column(
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+          .weight(1f)
+          .padding(end = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
       ) {
         Row(
@@ -372,18 +508,30 @@ private fun ArmedGuardRow(
               .background(dexTintColor(protocol))
           )
           Text(
-            text = protocol.shortTag,
+            text = protocol.shortTag + when {
+              entity.isWatchlist -> " · Watch"
+              entity.isClosedOnChain -> " · Closed"
+              else -> ""
+            },
             style = MaterialTheme.typography.labelSmall,
-            color = ZincSecondary
+            color = ZincSecondary,
+            maxLines = 1
           )
           SignalPill(
-            text = rangeStatusLabel(position.evaluation.status),
-            foreground = fg,
-            background = bg
+            text = if (entity.isClosedOnChain) "Closed" else rangeStatusLabel(position.evaluation.status),
+            foreground = if (entity.isClosedOnChain) SignalAmber else fg,
+            background = if (entity.isClosedOnChain) SignalAmberBg else bg
           )
         }
         Text(
-          text = "Range ${LpFormat.ratio(entity.minPairRatio)} – ${LpFormat.ratio(entity.maxPairRatio)} · TVL floor ${LpFormat.usdCompact(entity.minLiquidityFloorUsd)}",
+          text = "Range ${LpFormat.ratio(entity.minPairRatio)} – ${LpFormat.ratio(entity.maxPairRatio)}",
+          style = MonoCaptionStyle,
+          color = ZincSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = "$edgeLabel · $ilLabel · $tvlLabel",
           style = MonoCaptionStyle,
           color = ZincMuted,
           maxLines = 1,
@@ -393,7 +541,8 @@ private fun ArmedGuardRow(
 
       Row(verticalAlignment = Alignment.CenterVertically) {
         Switch(
-          checked = entity.alertsEnabled,
+          checked = !entity.isClosedOnChain && entity.alertsEnabled,
+          enabled = !entity.isClosedOnChain,
           onCheckedChange = onToggle,
           modifier = Modifier.testTag("guard_switch_${entity.id}"),
           colors = SwitchDefaults.colors(
@@ -471,7 +620,7 @@ private fun TriggeredAlertCard(
         onClick = onRebalance,
         modifier = Modifier
           .fillMaxWidth()
-          .height(44.dp)
+          .height(48.dp)
           .testTag("alert_rebalance_${event.id}"),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
@@ -488,161 +637,100 @@ private fun TriggeredAlertCard(
 }
 
 @Composable
-private fun MwaVaultCard(
+private fun ConnectedWalletSummaryCard(
   uiState: InRangeUiState,
-  onConnectMwa: () -> Unit,
-  onSignInSiws: () -> Unit,
   onQuickSwap: () -> Unit
 ) {
+  val address = uiState.session.publicKeyBase58.orEmpty()
+  val solUsd = if (uiState.solBalance != null && uiState.solPriceUsd != null) {
+    uiState.solBalance * uiState.solPriceUsd
+  } else null
+  val totalPortfolioUsd = (solUsd ?: 0.0) + uiState.walletTokens.sumOf { it.valueUsd ?: 0.0 }
+
   MatteCard {
     Column(
       modifier = Modifier.padding(18.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp)
+      verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-      if (!uiState.isMwaConnected) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column {
           Text(
-            text = "Connect Solana Mobile Wallet",
+            text = uiState.session.accountLabel?.takeIf { it.isNotBlank() } ?: "Connected Wallet",
             style = MaterialTheme.typography.titleMedium,
             color = BoneWhite
           )
           Text(
-            text = "Link Phantom, Solflare, Jupiter Mobile, or Seeker Seed Vault via MWA 2.0 to track USD balances and execute one-tap Jupiter rebalances.",
-            style = MaterialTheme.typography.bodySmall,
-            color = ZincSecondary
+            text = Base58.shortenAddress(address, 6, 6),
+            style = MonoCaptionStyle,
+            color = ZincMuted
           )
         }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          Button(
-            onClick = onConnectMwa,
-            modifier = Modifier
-              .weight(1f)
-              .height(48.dp)
-              .testTag("vault_connect_mwa_button"),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-              containerColor = BoneWhite,
-              contentColor = MatteBlack
-            )
-          ) {
-            Icon(
-              imageVector = Icons.Default.AccountBalanceWallet,
-              contentDescription = null,
-              modifier = Modifier.size(17.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("Connect", fontWeight = FontWeight.Bold)
-          }
-          OutlinedButton(
-            onClick = onSignInSiws,
-            modifier = Modifier
-              .weight(1f)
-              .height(48.dp)
-              .testTag("vault_siws_button"),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, HairlineBorder)
-          ) {
-            Icon(
-              imageVector = Icons.Default.VerifiedUser,
-              contentDescription = null,
-              tint = BoneWhite,
-              modifier = Modifier.size(17.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("SIWS", color = BoneWhite)
-          }
-        }
-      } else {
-        val address = uiState.session.publicKeyBase58.orEmpty()
-        val solUsd = if (uiState.solBalance != null && uiState.solPriceUsd != null) {
-          uiState.solBalance * uiState.solPriceUsd
-        } else null
-        val totalPortfolioUsd = (solUsd ?: 0.0) + uiState.walletTokens.sumOf { it.valueUsd ?: 0.0 }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Column {
-            Text(
-              text = uiState.session.accountLabel?.takeIf { it.isNotBlank() } ?: "Connected Wallet",
-              style = MaterialTheme.typography.titleMedium,
-              color = BoneWhite
-            )
-            Text(
-              text = Base58.shortenAddress(address, 6, 6),
-              style = MonoCaptionStyle,
-              color = ZincMuted
-            )
-          }
-          if (totalPortfolioUsd > 0.0) {
-            Text(
-              text = LpFormat.usdCompact(totalPortfolioUsd),
-              style = MaterialTheme.typography.titleLarge,
-              color = BoneWhite
-            )
-          }
-        }
-
-        HorizontalDivider(color = HairlineSubtle)
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text("SOL", style = MaterialTheme.typography.titleSmall, color = BoneWhite)
+        if (totalPortfolioUsd > 0.0) {
           Text(
-            text = uiState.solBalance?.let {
-              "${String.format(Locale.US, "%.4f", it)} SOL" +
-                (solUsd?.let { u -> " · ${LpFormat.usdCompact(u)}" } ?: "")
-            } ?: "Syncing...",
-            style = MaterialTheme.typography.labelMedium,
+            text = LpFormat.usdCompact(totalPortfolioUsd),
+            style = MaterialTheme.typography.titleLarge,
+            color = BoneWhite
+          )
+        }
+      }
+
+      HorizontalDivider(color = HairlineSubtle)
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text("SOL", style = MaterialTheme.typography.titleSmall, color = BoneWhite)
+        Text(
+          text = uiState.solBalance?.let {
+            "${String.format(Locale.US, "%.4f", it)} SOL" +
+              (solUsd?.let { u -> " · ${LpFormat.usdCompact(u)}" } ?: "")
+          } ?: "Syncing...",
+          style = MaterialTheme.typography.labelMedium,
+          color = ZincSecondary
+        )
+      }
+
+      uiState.walletTokens.take(5).forEach { token ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = token.symbol,
+            style = MaterialTheme.typography.bodyMedium,
+            color = BoneWhite
+          )
+          Text(
+            text = "${String.format(Locale.US, "%.3f", token.uiBalance)}" +
+              (token.valueUsd?.let { " · ${LpFormat.usdCompact(it)}" } ?: ""),
+            style = MaterialTheme.typography.labelSmall,
             color = ZincSecondary
           )
         }
+      }
 
-        uiState.walletTokens.take(5).forEach { token ->
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Text(
-              text = token.symbol,
-              style = MaterialTheme.typography.bodyMedium,
-              color = BoneWhite
-            )
-            Text(
-              text = "${String.format(Locale.US, "%.3f", token.uiBalance)}" +
-                (token.valueUsd?.let { " · ${LpFormat.usdCompact(it)}" } ?: ""),
-              style = MaterialTheme.typography.labelSmall,
-              color = ZincSecondary
-            )
-          }
-        }
-
-        Button(
-          onClick = onQuickSwap,
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("vault_jupiter_swap_button"),
-          shape = RoundedCornerShape(12.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = BoneWhite,
-            contentColor = MatteBlack
-          )
-        ) {
-          Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Swap SOL / USDC via Jupiter", fontWeight = FontWeight.Bold)
-        }
+      Button(
+        onClick = onQuickSwap,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("vault_jupiter_swap_button"),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = BoneWhite,
+          contentColor = MatteBlack
+        )
+      ) {
+        Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Swap SOL / USDC via Jupiter", fontWeight = FontWeight.Bold)
       }
     }
   }

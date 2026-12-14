@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "tracked_positions")
@@ -41,7 +43,14 @@ data class TrackedPositionEntity(
   val lastObservedReserveUsd: Double = 0.0,
   val lastObservedVolume24h: Double = 0.0,
   val lastCheckedAtMillis: Long = 0L,
-  val lastTriggeredAtMillis: Long = 0L
+  val lastTriggeredAtMillis: Long = 0L,
+  val isWatchlist: Boolean = false,
+  val isOnChainImported: Boolean = false,
+  val positionAddress: String? = null,
+  val sourceWalletAddress: String? = null,
+  val unclaimedFeesUsd: Double? = null,
+  val onChainSyncedAtMillis: Long = 0L,
+  val isClosedOnChain: Boolean = false
 )
 
 @Entity(tableName = "alert_events")
@@ -117,13 +126,25 @@ interface InRangeDao {
 
 @Database(
   entities = [TrackedPositionEntity::class, AlertEventEntity::class],
-  version = 3,
+  version = 4,
   exportSchema = false
 )
 abstract class InRangeDatabase : RoomDatabase() {
   abstract fun dao(): InRangeDao
 
   companion object {
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN isWatchlist INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN isOnChainImported INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN positionAddress TEXT")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN sourceWalletAddress TEXT")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN unclaimedFeesUsd REAL")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN onChainSyncedAtMillis INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE tracked_positions ADD COLUMN isClosedOnChain INTEGER NOT NULL DEFAULT 0")
+      }
+    }
+
     @Volatile
     private var INSTANCE: InRangeDatabase? = null
 
@@ -133,7 +154,8 @@ abstract class InRangeDatabase : RoomDatabase() {
           context.applicationContext,
           InRangeDatabase::class.java,
           "inrange_lp.db"
-        ).fallbackToDestructiveMigration(dropAllTables = true)
+        ).addMigrations(MIGRATION_3_4)
+          .fallbackToDestructiveMigration(dropAllTables = true)
           .build()
           .also { INSTANCE = it }
       }

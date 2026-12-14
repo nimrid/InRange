@@ -62,7 +62,8 @@ object LpNotificationManager {
       putExtra(EXTRA_DEX_ID, event.dexId)
     }
 
-    val requestCode = (event.poolAddress.hashCode() and 0x7FFFFFFF)
+    val idSeed = "${event.positionId}:${event.alertType}:${event.poolAddress}"
+    val requestCode = (idSeed.hashCode() and 0x7FFFFFFF).coerceAtLeast(1)
     val pendingIntent = PendingIntent.getActivity(
       context,
       requestCode,
@@ -70,19 +71,25 @@ object LpNotificationManager {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    val priority = if (event.severity == "CRITICAL") {
+    val isCritical = event.severity == "CRITICAL"
+    val priority = if (isCritical) {
       NotificationCompat.PRIORITY_HIGH
     } else {
       NotificationCompat.PRIORITY_DEFAULT
     }
+    val category = if (isCritical) {
+      NotificationCompat.CATEGORY_ALARM
+    } else {
+      NotificationCompat.CATEGORY_STATUS
+    }
 
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_inrange)
       .setContentTitle(event.headline)
       .setContentText(event.detail)
       .setStyle(NotificationCompat.BigTextStyle().bigText(event.detail))
       .setPriority(priority)
-      .setCategory(NotificationCompat.CATEGORY_ALARM)
+      .setCategory(category)
       .setAutoCancel(true)
       .setContentIntent(pendingIntent)
       .addAction(0, "Rebalance Swap", pendingIntent)

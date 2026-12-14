@@ -573,7 +573,7 @@ class WalletLpScanner(
       return (currentRatio * 0.5) to (currentRatio * 2.0)
     }
     val safeLo = lo.coerceAtLeast(1e-12)
-    val safeHi = max(hi, safeLo * 1.005)
+    val safeHi = max(hi, safeLo * 1.0005)
     return safeLo to safeHi
   }
 

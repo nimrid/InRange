@@ -75,7 +75,10 @@ class InRangeWidgetProvider : AppWidgetProvider() {
       try {
         val db = InRangeDatabase.getInstance(context)
         val repo = LpPositionRepository(db.dao())
-        val positions = repo.getAllPositionsOnce()
+        val allPositions = repo.getAllPositionsOnce()
+        val positions = allPositions
+          .filter { !it.isWatchlist && !it.isClosedOnChain }
+          .ifEmpty { allPositions.filter { !it.isClosedOnChain } }
         val session = WalletSessionStore(context).getSessionOnce()
         val cgClient = CoinGeckoClient()
 
@@ -151,7 +154,7 @@ class InRangeWidgetProvider : AppWidgetProvider() {
           views.setTextViewText(R.id.widget_status_pill, "READY")
           views.setTextColor(R.id.widget_status_pill, "#A0A7B8".toColorInt())
           views.setTextViewText(R.id.widget_pair_title, "Track a Solana LP range")
-          views.setTextViewText(R.id.widget_subtitle, "9 Solana DEXs · Live CoinGecko")
+          views.setTextViewText(R.id.widget_subtitle, "9 Solana DEXs · Live LP Ranges")
           views.setTextViewText(R.id.widget_daily_fee, "—")
           views.setProgressBar(R.id.widget_range_progress, 100, 50, false)
           views.setTextViewText(R.id.widget_bounds_line, "Open InRange to arm your first pool")

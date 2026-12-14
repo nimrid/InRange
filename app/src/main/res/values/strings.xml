@@ -5,7 +5,7 @@
     <string name="nav_alerts">Alerts</string>
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect Wallet</string>
-    <string name="action_track_range">Track &amp; Guard Range</string>
+    <string name="action_track_range">Guard Range</string>
     <string name="action_open_dex">Open on DEX</string>
     <string name="action_check_now">Check Now</string>
     <string name="cd_settings">Preferences</string>
@@ -20,7 +20,7 @@
     <string name="widget_cd_refresh">Refresh widget</string>
     <string name="widget_refresh_symbol">↻</string>
     <string name="widget_empty_title">Track a Solana LP range</string>
-    <string name="widget_empty_subtitle">9 Solana DEXs · Live CoinGecko</string>
+    <string name="widget_empty_subtitle">9 Solana DEXs · Live LP Ranges</string>
     <string name="widget_empty_dash">—</string>
     <string name="widget_empty_bounds">Tap to open Range Lab</string>
     <string name="widget_action_swap">Swap</string>

@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -87,6 +89,7 @@ import com.example.ui.sheets.PreferencesSheet
 import com.example.ui.sheets.RangeLabSheet
 import com.example.ui.sheets.RebalanceSwapSheet
 import com.example.ui.sheets.WalletLpScanSheet
+import com.example.widget.InRangeWidgetProvider
 import com.example.ui.theme.BoneWhite
 import com.example.ui.theme.GraphiteElevated
 import com.example.ui.theme.GraphiteSurface
@@ -182,14 +185,17 @@ class MainActivity : ComponentActivity() {
         return
       }
     }
-    val poolAddress = intent.getStringExtra(LpNotificationManager.EXTRA_REBALANCE_POOL) ?: return
-    if (poolAddress.isBlank()) return
+    if (!intent.hasExtra(LpNotificationManager.EXTRA_REBALANCE_POOL)) return
+    val poolAddress = intent.getStringExtra(LpNotificationManager.EXTRA_REBALANCE_POOL).orEmpty()
+    val baseMint = intent.getStringExtra(LpNotificationManager.EXTRA_BASE_MINT).orEmpty()
+    val quoteMint = intent.getStringExtra(LpNotificationManager.EXTRA_QUOTE_MINT).orEmpty()
+    if (poolAddress.isBlank() && baseMint.isBlank() && quoteMint.isBlank()) return
     _pendingDeepLink.value = RebalanceDeepLink(
       poolAddress = poolAddress,
       pairName = intent.getStringExtra(LpNotificationManager.EXTRA_PAIR_NAME).orEmpty().ifBlank { "LP Position" },
       dexId = intent.getStringExtra(LpNotificationManager.EXTRA_DEX_ID).orEmpty(),
-      baseMint = intent.getStringExtra(LpNotificationManager.EXTRA_BASE_MINT).orEmpty(),
-      quoteMint = intent.getStringExtra(LpNotificationManager.EXTRA_QUOTE_MINT).orEmpty()
+      baseMint = baseMint,
+      quoteMint = quoteMint
     )
   }
 }
@@ -304,7 +310,6 @@ private fun InRangeAppRoot(
             InRangeTabContent(
               uiState = uiState,
               viewModel = viewModel,
-              activityResultSender = activityResultSender,
               onRequestNotifications = requestNotifications,
               onOpenExternalUrl = openExternalUrl
             )
@@ -346,7 +351,6 @@ private fun InRangeAppRoot(
           InRangeTabContent(
             uiState = uiState,
             viewModel = viewModel,
-            activityResultSender = activityResultSender,
             onRequestNotifications = requestNotifications,
             onOpenExternalUrl = openExternalUrl
           )
@@ -450,9 +454,13 @@ private fun InRangeAppRoot(
       onDismiss = viewModel::closeRangeLab,
       onChangeTimeframe = viewModel::changeRangeLabTimeframe,
       onUpdateBounds = viewModel::updateRangeLabBounds,
+      onUpdateExactPrices = viewModel::updateRangeLabExactPrices,
+      onUpdateAlertGuards = viewModel::updateRangeLabAlertGuards,
       onUpdateDeposit = viewModel::updateRangeLabDeposit,
       onSelectShape = viewModel::updateRangeLabShape,
-      onSavePosition = viewModel::saveRangeLabPosition,
+      onSavePosition = { viewModel.saveRangeLabPosition(asWatchlist = false) },
+      onSaveWatchlist = { viewModel.saveRangeLabPosition(asWatchlist = true) },
+      onSwitchPool = { altPool -> viewModel.openRangeLab(altPool) },
       onOpenRebalance = {
         viewModel.openRebalanceSheet(
           poolAddress = labState.pool.poolAddress,
@@ -498,6 +506,24 @@ private fun InRangeAppRoot(
       onSavePollInterval = viewModel::savePollInterval,
       onSaveDefaultDeposit = viewModel::saveDefaultDepositUsd,
       onRunDiagnostic = viewModel::runCoinGeckoDiagnostic,
+      onPinWidget = {
+        val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val manager = AppWidgetManager.getInstance(context)
+          val provider = ComponentName(context, InRangeWidgetProvider::class.java)
+          if (manager.isRequestPinAppWidgetSupported) {
+            manager.requestPinAppWidget(provider, null, null)
+          } else {
+            false
+          }
+        } else {
+          false
+        }
+        if (pinned) {
+          viewModel.setPreferencesSheetVisible(false)
+        } else {
+          viewModel.showToast("Long-press your home screen → Widgets → InRange to add it.")
+        }
+      },
       onDisconnectWallet = { viewModel.disconnectWallet(activityResultSender) }
     )
   }
@@ -528,7 +554,6 @@ private fun InRangeAppRoot(
 private fun InRangeTabContent(
   uiState: InRangeUiState,
   viewModel: InRangeViewModel,
-  activityResultSender: ActivityResultSender,
   onRequestNotifications: () -> Unit,
   onOpenExternalUrl: (String) -> Unit
 ) {
@@ -554,7 +579,9 @@ private fun InRangeTabContent(
       onOpenExternalUrl = onOpenExternalUrl,
       onCheckNow = viewModel::runLiveAlertCheckNow,
       onRefreshPools = { viewModel.refreshDiscoverPools(forceRefresh = true) },
-      onOpenWalletScan = viewModel::openWalletLpScanner
+      onOpenWalletScan = viewModel::openWalletLpScanner,
+      onSyncOnChainPositions = viewModel::syncImportedOnChainPositions,
+      onDeletePosition = viewModel::deletePosition
     )
 
     InRangeTab.DISCOVER -> DiscoverScreen(
@@ -562,6 +589,7 @@ private fun InRangeTabContent(
       onSelectDex = viewModel::selectDexFilter,
       onSelectScreenerPreset = viewModel::selectScreenerPreset,
       onSelectSort = viewModel::selectSort,
+      onResetScreenerSort = viewModel::resetScreenerSortToDefault,
       onToggleWalletFilter = viewModel::toggleWalletOnlyFilter,
       onSearchChange = viewModel::updateSearchQuery,
       onRefresh = { viewModel.refreshDiscoverPools(forceRefresh = true) },
@@ -576,6 +604,9 @@ private fun InRangeTabContent(
       onSendTestAlert = viewModel::sendTestPushAlert,
       onTogglePositionAlert = viewModel::togglePositionAlerts,
       onDeletePosition = viewModel::deletePosition,
+      onOpenGuard = { pos -> viewModel.openPositionInRangeLab(pos) },
+      onOpenDiscover = { viewModel.selectTab(InRangeTab.DISCOVER) },
+      onOpenWalletScan = viewModel::openWalletLpScanner,
       onOpenRebalanceForAlert = { alert ->
         val parts = alert.pairName.split("/").map { it.trim().split(Regex("\\s+")).firstOrNull().orEmpty() }
         viewModel.openRebalanceSheet(
@@ -589,8 +620,6 @@ private fun InRangeTabContent(
         )
       },
       onClearAlertHistory = viewModel::clearAlertHistory,
-      onConnectMwa = { viewModel.connectWallet(activityResultSender) },
-      onSignInSiws = { viewModel.signInWithSolana(activityResultSender) },
       onQuickSolUsdcSwap = {
         viewModel.openRebalanceSheet(
           poolAddress = "",

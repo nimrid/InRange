@@ -16,6 +16,30 @@ import kotlin.math.sqrt
  */
 object LpMathEngine {
 
+  private val STABLE_SYMBOLS = setOf(
+    "USDC", "USDT", "PYUSD", "USDS", "DAI", "FDUSD", "USDE", "SUSDE", "USDG", "UXD", "USDH", "EURC", "AUSD"
+  )
+  private val SOL_LST_SYMBOLS = setOf(
+    "SOL", "WSOL", "JITOSOL", "MSOL", "BSOL", "INF", "JUPSOL", "DSOL", "VSOL", "HSOL", "BNSOL", "STSOL", "BBSOL", "BONKSOL", "SCNSOL", "EDGE", "PSOL"
+  )
+  private val BTC_PEGGED_SYMBOLS = setOf("WBTC", "CBBTC", "TBTC", "ZBTC", "SOLVBTC", "LBTC")
+  private val ETH_PEGGED_SYMBOLS = setOf("WETH", "ETH", "WSTETH", "STETH", "CBETH", "RETH")
+
+  /**
+   * Detects correlated pegged pairs (stablecoin/stablecoin, SOL/LST, BTC/BTC, ETH/ETH)
+   * where LPs typically set ultra-tight ranges (±0.2% to ±1.5%).
+   */
+  fun isStableOrPeggedPair(baseSymbol: String, quoteSymbol: String, pairRatio: Double): Boolean {
+    val b = baseSymbol.trim().uppercase()
+    val q = quoteSymbol.trim().uppercase()
+    if (b.isBlank() || q.isBlank() || !pairRatio.isFinite() || pairRatio <= 0.0) return false
+    val samePegFamily = (b in STABLE_SYMBOLS && q in STABLE_SYMBOLS) ||
+      (b in SOL_LST_SYMBOLS && q in SOL_LST_SYMBOLS) ||
+      (b in BTC_PEGGED_SYMBOLS && q in BTC_PEGGED_SYMBOLS) ||
+      (b in ETH_PEGGED_SYMBOLS && q in ETH_PEGGED_SYMBOLS)
+    return samePegFamily && pairRatio in 0.65..1.55
+  }
+
   /**
    * Parses fee tier bps from CoinGecko pool names such as "SOL / USDC 0.04%" or "JUP / SOL 0.2%".
    */
@@ -78,7 +102,7 @@ object LpMathEngine {
     isFullRangeAmm: Boolean = false
   ): RangeEvaluation {
     val safeMin = (if (minRatio.isFinite()) minRatio else 1e-12).coerceAtLeast(1e-12)
-    val safeMax = max(if (maxRatio.isFinite()) maxRatio else safeMin * 1.005, safeMin * 1.005)
+    val safeMax = max(if (maxRatio.isFinite()) maxRatio else safeMin * 1.0005, safeMin * 1.0005)
     val safeEntry = (if (entryRatio.isFinite()) entryRatio else safeMin).coerceAtLeast(1e-12)
     val safeCurrent = (if (currentRatio.isFinite()) currentRatio else safeEntry).coerceAtLeast(1e-12)
     val safeDeposit = (if (depositUsd.isFinite()) depositUsd else 1.0).coerceAtLeast(1.0)
@@ -139,10 +163,11 @@ object LpMathEngine {
     val distToHighPct = ((safeMax - safeCurrent) / safeCurrent) * 100.0
     val nearestEdgePct = min(distToLowPct, distToHighPct)
 
+    val safeBuffer = nearEdgeBufferPct.coerceIn(0.0, 49.0)
     val status = when {
       safeCurrent < safeMin -> RangeStatus.OUT_OF_RANGE_LOW
       safeCurrent > safeMax -> RangeStatus.OUT_OF_RANGE_HIGH
-      rawFraction <= (nearEdgeBufferPct / 100.0) || rawFraction >= (1.0 - nearEdgeBufferPct / 100.0) ->
+      safeBuffer > 0.0 && (rawFraction <= (safeBuffer / 100.0) || rawFraction >= (1.0 - safeBuffer / 100.0)) ->
         RangeStatus.NEAR_EDGE
       else -> RangeStatus.IN_RANGE
     }
@@ -339,8 +364,11 @@ object LpMathEngine {
   ): LpDepositPlan {
     val safeDeposit = depositUsd.coerceAtLeast(10.0)
     val safeMin = minRatio.coerceAtLeast(1e-12)
-    val safeMax = max(maxRatio, safeMin * 1.005)
-    val spot = pool.pairRatio.coerceIn(safeMin, safeMax)
+    val safeMax = max(maxRatio, safeMin * 1.0005)
+    val liveSpot = pool.pairRatio.takeIf { it.isFinite() && it > 0.0 } ?: safeMin
+    val isSingleSidedAboveSpot = !pool.dexProtocol.isFullRangeAmm && liveSpot < safeMin
+    val isSingleSidedBelowSpot = !pool.dexProtocol.isFullRangeAmm && liveSpot > safeMax
+    val spot = liveSpot.coerceIn(safeMin, safeMax)
 
     // Estimate bin step from fee tier (Meteora/Saros typically pair 0.04% -> 4-10 bps, 0.2% -> 20 bps, 1% -> 80-100 bps)
     val binStepBps = when {
@@ -354,17 +382,21 @@ object LpMathEngine {
     val stepLog = ln(1.0 + binStepBps / 10_000.0).coerceAtLeast(1e-6)
     val estimatedBins = (spanLog / stepLog).toInt().coerceIn(3, 69)
 
-    // Build 25-bar visual bin distribution centered at the spot fraction within [minRatio, maxRatio]
+    // Build 25-bar visual bin distribution centered at the spot fraction (or anchored to edge for single-sided ranges)
     val barCount = 25
-    val spotFrac = (ln(spot / safeMin) / spanLog).toFloat().coerceIn(0.05f, 0.95f)
-    val spotIdx = (spotFrac * (barCount - 1)).toInt().coerceIn(1, barCount - 2)
+    val spotFrac = (ln(spot / safeMin) / spanLog).toFloat().coerceIn(0f, 1f)
+    val anchorIdx = when {
+      isSingleSidedAboveSpot -> 0
+      isSingleSidedBelowSpot -> barCount - 1
+      else -> (spotFrac * (barCount - 1)).toInt().coerceIn(1, barCount - 2)
+    }
 
     val rawWeights = FloatArray(barCount) { i ->
-      val distNorm = abs(i - spotIdx).toFloat() / max(spotIdx, barCount - 1 - spotIdx).coerceAtLeast(1).toFloat()
+      val distNorm = abs(i - anchorIdx).toFloat() / max(anchorIdx, barCount - 1 - anchorIdx).coerceAtLeast(1).toFloat()
       when (dlmmShape) {
         DlmmShape.SPOT -> 0.78f
         DlmmShape.CURVE -> {
-          // Gaussian bell peaked around active bin
+          // Gaussian bell peaked around active bin (or entry edge for single-sided)
           val g = kotlin.math.exp(-3.4 * distNorm * distNorm).toFloat()
           (0.16f + 0.84f * g).coerceIn(0.16f, 1f)
         }
@@ -379,15 +411,21 @@ object LpMathEngine {
       DlmmBinBar(
         index = i,
         weight = rawWeights[i],
-        isActiveSpot = i == spotIdx,
-        isQuoteSide = i < spotIdx
+        isActiveSpot = !isSingleSidedAboveSpot && !isSingleSidedBelowSpot && i == anchorIdx,
+        isQuoteSide = when {
+          isSingleSidedAboveSpot -> false
+          isSingleSidedBelowSpot -> true
+          else -> i < anchorIdx
+        }
       )
     }
 
     // Compute exact Base / Quote USD split according to pool mechanism
-    val (basePct, quotePct) = when (pool.dexProtocol.mechanism) {
-      PoolMechanism.FULL_RANGE_AMM -> 50 to 50
-      PoolMechanism.DLMM_BINS -> {
+    val (basePct, quotePct) = when {
+      pool.dexProtocol.mechanism == PoolMechanism.FULL_RANGE_AMM -> 50 to 50
+      isSingleSidedAboveSpot -> 100 to 0
+      isSingleSidedBelowSpot -> 0 to 100
+      pool.dexProtocol.mechanism == PoolMechanism.DLMM_BINS -> {
         var quoteSum = 0.0
         var baseSum = 0.0
         binBars.forEach { bar ->
@@ -401,13 +439,13 @@ object LpMathEngine {
           }
         }
         val total = (quoteSum + baseSum).coerceAtLeast(1e-6)
-        val bPct = ((baseSum / total) * 100.0).toInt().coerceIn(5, 95)
+        val bPct = ((baseSum / total) * 100.0).toInt().coerceIn(1, 99)
         bPct to (100 - bPct)
       }
-      PoolMechanism.CLMM_TICKS, PoolMechanism.DAMM_V2 -> {
+      else -> {
         val eval = evaluatePosition(
-          entryRatio = spot,
-          currentRatio = spot,
+          entryRatio = liveSpot,
+          currentRatio = liveSpot,
           minRatio = safeMin,
           maxRatio = safeMax,
           depositUsd = safeDeposit,
@@ -423,7 +461,7 @@ object LpMathEngine {
     val baseUsd = safeDeposit * (basePct / 100.0)
     val quoteUsd = safeDeposit * (quotePct / 100.0)
     val safeQuotePrice = pool.quotePriceUsd.takeIf { it.isFinite() && it > 1e-12 } ?: 1.0
-    val derivedBasePrice = (pool.pairRatio * safeQuotePrice).takeIf { it.isFinite() && it > 1e-12 }
+    val derivedBasePrice = (liveSpot * safeQuotePrice).takeIf { it.isFinite() && it > 1e-12 }
     val safeBasePrice = pool.basePriceUsd.takeIf { it.isFinite() && it > 1e-12 } ?: derivedBasePrice ?: 1.0
     val baseTokensRequired = baseUsd / safeBasePrice
     val quoteTokensRequired = quoteUsd / safeQuotePrice
@@ -454,18 +492,36 @@ object LpMathEngine {
         swapAmountInputUnits = (quoteDeficitUsd / safeBasePrice).coerceAtLeast(0.0001)
         swapHeadline = "Swap ${formatTokenUnits(swapAmountInputUnits)} ${pool.baseSymbol} → ${pool.quoteSymbol} to cover deficit"
       } else {
-        swapFromQuoteToBase = true
-        swapAmountInputUnits = (baseUsd / safeQuotePrice).coerceAtLeast(0.0001)
-        swapHeadline = "Prep ${basePct}% ${pool.baseSymbol} side (${formatTokenUnits(swapAmountInputUnits)} ${pool.quoteSymbol} → ${pool.baseSymbol})"
+        swapFromQuoteToBase = basePct > 0
+        swapAmountInputUnits = if (swapFromQuoteToBase) {
+          (baseUsd / safeQuotePrice).coerceAtLeast(0.0001)
+        } else {
+          (quoteUsd / safeBasePrice).coerceAtLeast(0.0001)
+        }
+        swapHeadline = if (swapFromQuoteToBase) {
+          "Prep ${basePct}% ${pool.baseSymbol} side (${formatTokenUnits(swapAmountInputUnits)} ${pool.quoteSymbol} → ${pool.baseSymbol})"
+        } else {
+          "Prep ${quotePct}% ${pool.quoteSymbol} side (${formatTokenUnits(swapAmountInputUnits)} ${pool.baseSymbol} → ${pool.quoteSymbol})"
+        }
+      }
+    } else if (basePct == 0) {
+      // Single-sided 100% Quote range: swap Base -> Quote if prepping
+      swapFromQuoteToBase = false
+      swapAmountInputUnits = (quoteUsd / safeBasePrice).coerceAtLeast(0.0001)
+      swapHeadline = if (walletReady) {
+        "Wallet covers this 100% ${pool.quoteSymbol} single-sided range"
+      } else {
+        "Single-sided: prep 100% ${pool.quoteSymbol} (${formatTokenUnits(swapAmountInputUnits)} ${pool.baseSymbol} → ${pool.quoteSymbol})"
       }
     } else {
       // Wallet not connected (or already balanced): pre-fill swapping Quote -> Base for the exact Base side
       swapFromQuoteToBase = true
       swapAmountInputUnits = (baseUsd / safeQuotePrice).coerceAtLeast(0.0001)
-      swapHeadline = if (walletReady) {
-        "Wallet already covers this ${basePct}/${quotePct} split"
-      } else {
-        "Prep ${basePct}% ${pool.baseSymbol} side (${formatTokenUnits(swapAmountInputUnits)} ${pool.quoteSymbol} → ${pool.baseSymbol})"
+      swapHeadline = when {
+        walletReady && quotePct == 0 -> "Wallet covers this 100% ${pool.baseSymbol} single-sided range"
+        walletReady -> "Wallet already covers this ${basePct}/${quotePct} split"
+        quotePct == 0 -> "Single-sided: prep 100% ${pool.baseSymbol} (${formatTokenUnits(swapAmountInputUnits)} ${pool.quoteSymbol} → ${pool.baseSymbol})"
+        else -> "Prep ${basePct}% ${pool.baseSymbol} side (${formatTokenUnits(swapAmountInputUnits)} ${pool.quoteSymbol} → ${pool.baseSymbol})"
       }
     }
 

@@ -785,8 +785,13 @@ fun OhlcvRangeChart(
         val domainBounds = remember(validCandles, minRatio, maxRatio, currentRatio) {
           val candleMin = validCandles.minOf { it.low.coerceAtMost(it.close) }
           val candleMax = validCandles.maxOf { it.high.coerceAtLeast(it.close) }
-          val dMin = minOf(candleMin, minRatio, currentRatio) * 0.985
-          val dMax = maxOf(candleMax, maxRatio, currentRatio) * 1.015
+          val rawMin = minOf(candleMin, minRatio, currentRatio)
+          val rawMax = maxOf(candleMax, maxRatio, currentRatio)
+          val rawSpan = (rawMax - rawMin).coerceAtLeast(0.0)
+          val mid = ((rawMin + rawMax) * 0.5).coerceAtLeast(1e-12)
+          val pad = maxOf(rawSpan * 0.14, mid * 0.0006)
+          val dMin = (rawMin - pad).coerceAtLeast(0.0)
+          val dMax = rawMax + pad
           dMin to (dMax - dMin).coerceAtLeast(1e-12)
         }
         val domainMin = domainBounds.first

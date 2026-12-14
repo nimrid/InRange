@@ -36,7 +36,7 @@ class LpAlertEvaluator(
     proxyBaseUrl: String,
     ignoreCooldown: Boolean
   ): EvaluationSummary {
-    val enabled = repository.getEnabledPositionsOnce()
+    val enabled = repository.getEnabledPositionsOnce().filter { !it.isClosedOnChain }
     if (enabled.isEmpty()) {
       return EvaluationSummary(0, emptyList(), emptyMap())
     }
@@ -111,6 +111,7 @@ class LpAlertEvaluator(
     )
 
     fun fmtRatio(v: Double): String = LpFormat.ratio(v)
+    val watchPrefix = if (pos.isWatchlist) "[Watch] " else ""
 
     return when {
       eval.status == RangeStatus.OUT_OF_RANGE_HIGH -> AlertEventEntity(
@@ -120,9 +121,9 @@ class LpAlertEvaluator(
         dexId = pos.dexId,
         baseMint = pos.baseMint,
         quoteMint = pos.quoteMint,
-        severity = "CRITICAL",
+        severity = if (pos.isWatchlist) "WARNING" else "CRITICAL",
         alertType = "OUT_OF_RANGE_HIGH",
-        headline = if (isFullRangeAmm) "${pos.pairName} crossed upper alert" else "${pos.pairName} exited upper range",
+        headline = "$watchPrefix${if (isFullRangeAmm) "${pos.pairName} crossed upper alert" else "${pos.pairName} exited upper range"}",
         detail = if (isFullRangeAmm) {
           "Live ratio ${fmtRatio(live.pairRatio)} rose above your ${fmtRatio(pos.maxPairRatio)} alert bound. Full-range LP stays 50/50 and keeps earning fees."
         } else {
@@ -138,9 +139,9 @@ class LpAlertEvaluator(
         dexId = pos.dexId,
         baseMint = pos.baseMint,
         quoteMint = pos.quoteMint,
-        severity = "CRITICAL",
+        severity = if (pos.isWatchlist) "WARNING" else "CRITICAL",
         alertType = "OUT_OF_RANGE_LOW",
-        headline = if (isFullRangeAmm) "${pos.pairName} crossed lower alert" else "${pos.pairName} dropped below range",
+        headline = "$watchPrefix${if (isFullRangeAmm) "${pos.pairName} crossed lower alert" else "${pos.pairName} dropped below range"}",
         detail = if (isFullRangeAmm) {
           "Live ratio ${fmtRatio(live.pairRatio)} fell below your ${fmtRatio(pos.minPairRatio)} alert bound. Full-range LP stays 50/50 and keeps earning fees."
         } else {
@@ -158,7 +159,7 @@ class LpAlertEvaluator(
         quoteMint = pos.quoteMint,
         severity = "CRITICAL",
         alertType = "LIQUIDITY_DRAIN",
-        headline = "${pos.pairName} liquidity drop detected",
+        headline = "$watchPrefix${pos.pairName} liquidity drop detected",
         detail = "Pool TVL fell to $${String.format(Locale.US, "%,.0f", live.reserveUsd)} (below your $${String.format(Locale.US, "%,.0f", pos.minLiquidityFloorUsd)} floor).",
         triggeredAtMillis = now
       )
@@ -172,7 +173,7 @@ class LpAlertEvaluator(
         quoteMint = pos.quoteMint,
         severity = "WARNING",
         alertType = "IL_BREACH",
-        headline = "${pos.pairName} IL crossed ${String.format(Locale.US, "%.1f", eval.concentratedIlPct)}%",
+        headline = "$watchPrefix${pos.pairName} IL crossed ${String.format(Locale.US, "%.1f", eval.concentratedIlPct)}%",
         detail = "${if (isFullRangeAmm) "Full-range" else "Concentrated"} impermanent loss reached -$${String.format(Locale.US, "%.2f", eval.concentratedIlUsd)} on your $${String.format(Locale.US, "%,.0f", pos.depositUsd)} position.",
         triggeredAtMillis = now
       )
@@ -186,7 +187,7 @@ class LpAlertEvaluator(
         quoteMint = pos.quoteMint,
         severity = "WARNING",
         alertType = "NEAR_EDGE",
-        headline = if (isFullRangeAmm) "${pos.pairName} near alert bound" else "${pos.pairName} approaching range edge",
+        headline = "$watchPrefix${if (isFullRangeAmm) "${pos.pairName} near alert bound" else "${pos.pairName} approaching range edge"}",
         detail = if (isFullRangeAmm) {
           "Only ${String.format(Locale.US, "%.1f", eval.distanceToNearestEdgePct)}% buffer left before hitting your custom price alert."
         } else {

@@ -26,9 +26,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -104,10 +107,14 @@ fun HomeHeartbeatScreen(
   onCheckNow: () -> Unit,
   onRefreshPools: () -> Unit,
   onOpenWalletScan: () -> Unit,
+  onSyncOnChainPositions: () -> Unit,
+  onDeletePosition: (Long) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val nowMillis = rememberTickerMillis(15_000L)
   val walletMatches = uiState.walletMatchedPools
+  val activePositions = uiState.activePositions
+  val watchlistPositions = uiState.watchlistPositions
 
   PullToRefreshBox(
     isRefreshing = uiState.isLoadingPools && uiState.discoverPools.isNotEmpty(),
@@ -122,7 +129,7 @@ fun HomeHeartbeatScreen(
       contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
       verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-      if (uiState.enrichedPositions.isEmpty()) {
+      if (activePositions.isEmpty() && watchlistPositions.isEmpty()) {
         item(key = "empty_hero") {
           EmptyHeartbeatHero(
             isLoading = uiState.isLoadingPools,
@@ -132,7 +139,9 @@ fun HomeHeartbeatScreen(
             onOpenWalletScan = onOpenWalletScan
           )
         }
-      } else {
+      }
+
+      if (activePositions.isNotEmpty()) {
         item(key = "heartbeat_summary") {
           HeartbeatSummaryHero(
             uiState = uiState,
@@ -150,48 +159,187 @@ fun HomeHeartbeatScreen(
             Text(
               text = "Active Ranges",
               style = MaterialTheme.typography.titleLarge,
-              color = BoneWhite
+              color = BoneWhite,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              TextButton(
-                onClick = onOpenWalletScan,
-                modifier = Modifier.testTag("home_scan_wallet_lps_button")
-              ) {
-                Icon(
-                  imageVector = Icons.Default.AccountBalanceWallet,
-                  contentDescription = null,
-                  tint = SignalGreen,
-                  modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("Scan LPs", color = SignalGreen)
-              }
-              TextButton(
-                onClick = onExploreDiscover,
-                modifier = Modifier.testTag("add_range_button")
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Add,
-                  contentDescription = null,
-                  tint = BoneWhite,
-                  modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text("Add Pool", color = BoneWhite)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+              if (uiState.hasImportedOnChainPositions) {
+                TextButton(
+                  onClick = onSyncOnChainPositions,
+                  enabled = !uiState.isSyncingOnChain,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  modifier = Modifier.testTag("home_sync_onchain_button")
+                ) {
+                  if (uiState.isSyncingOnChain) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(13.dp),
+                      strokeWidth = 1.8.dp,
+                      color = SignalGreen
+                    )
+                  } else {
+                    Icon(
+                      imageVector = Icons.Default.Sync,
+                      contentDescription = "Sync on-chain LP positions",
+                      tint = SignalGreen,
+                      modifier = Modifier.size(15.dp)
+                    )
+                  }
+                  Spacer(Modifier.width(4.dp))
+                  Text("Sync", color = SignalGreen, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                IconButton(
+                  onClick = onOpenWalletScan,
+                  modifier = Modifier
+                    .size(44.dp)
+                    .testTag("home_scan_wallet_lps_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = "Scan wallet LPs",
+                    tint = ZincSecondary,
+                    modifier = Modifier.size(18.dp)
+                  )
+                }
+                IconButton(
+                  onClick = onExploreDiscover,
+                  modifier = Modifier
+                    .size(44.dp)
+                    .testTag("add_range_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "Add LP range",
+                    tint = BoneWhite,
+                    modifier = Modifier.size(20.dp)
+                  )
+                }
+              } else {
+                TextButton(
+                  onClick = onOpenWalletScan,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  modifier = Modifier.testTag("home_scan_wallet_lps_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = SignalGreen,
+                    modifier = Modifier.size(15.dp)
+                  )
+                  Spacer(Modifier.width(4.dp))
+                  Text("Scan LPs", color = SignalGreen, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+                TextButton(
+                  onClick = onExploreDiscover,
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                  modifier = Modifier.testTag("add_range_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = BoneWhite,
+                    modifier = Modifier.size(15.dp)
+                  )
+                  Spacer(Modifier.width(3.dp))
+                  Text("Add", color = BoneWhite, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
               }
             }
           }
         }
 
-        items(uiState.enrichedPositions, key = { it.entity.id }) { pos ->
+        items(activePositions, key = { it.entity.id }) { pos ->
           PositionHeartbeatCard(
             position = pos,
             onClick = { onOpenPositionLab(pos) },
             onRebalance = { onOpenRebalance(pos) },
+            onDelete = { onDeletePosition(pos.entity.id) },
             onOpenDex = {
               val protocol = DexProtocol.fromDexId(pos.entity.dexId)
               onOpenExternalUrl(protocol.poolDeepLinkUrl(pos.entity.poolAddress))
             }
+          )
+        }
+      }
+
+      if (watchlistPositions.isNotEmpty()) {
+        item(key = "watchlist_header") {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Default.Bookmark,
+                contentDescription = null,
+                tint = SignalAmber,
+                modifier = Modifier.size(16.dp)
+              )
+              Text(
+                text = "Watchlist",
+                style = MaterialTheme.typography.titleLarge,
+                color = BoneWhite
+              )
+              Text(
+                text = "${watchlistPositions.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = ZincMuted
+              )
+            }
+            if (activePositions.isEmpty()) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                  onClick = onOpenWalletScan,
+                  modifier = Modifier.testTag("home_scan_wallet_lps_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = SignalGreen,
+                    modifier = Modifier.size(15.dp)
+                  )
+                  Spacer(Modifier.width(4.dp))
+                  Text("Scan LPs", color = SignalGreen)
+                }
+                TextButton(
+                  onClick = onExploreDiscover,
+                  modifier = Modifier.testTag("add_range_button")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = BoneWhite,
+                    modifier = Modifier.size(15.dp)
+                  )
+                  Spacer(Modifier.width(3.dp))
+                  Text("Add", color = BoneWhite)
+                }
+              }
+            } else {
+              Text(
+                text = "Excluded from totals",
+                style = MaterialTheme.typography.labelSmall,
+                color = ZincMuted
+              )
+            }
+          }
+        }
+
+        items(watchlistPositions, key = { "watch_${it.entity.id}" }) { pos ->
+          WatchlistPoolCard(
+            position = pos,
+            onClick = { onOpenPositionLab(pos) },
+            onDelete = { onDeletePosition(pos.entity.id) }
           )
         }
       }
@@ -552,20 +700,29 @@ private fun HeartbeatSummaryHero(
   nowMillis: Long,
   onCheckNow: () -> Unit
 ) {
+  val openActive = uiState.openActivePositions
   val netPositive = uiState.totalNetPnlUsd >= 0.0
-  val hasOutOfRange = uiState.enrichedPositions.any {
+  val hasOutOfRange = openActive.any {
     it.evaluation.status == RangeStatus.OUT_OF_RANGE_LOW || it.evaluation.status == RangeStatus.OUT_OF_RANGE_HIGH
   }
-  val hasNearEdge = uiState.enrichedPositions.any { it.evaluation.status == RangeStatus.NEAR_EDGE }
+  val hasNearEdge = openActive.any { it.evaluation.status == RangeStatus.NEAR_EDGE }
+  val allClosed = openActive.isEmpty() && uiState.activePositions.isNotEmpty()
   val glowColor = when {
+    allClosed -> SignalAmber
     hasOutOfRange -> SignalRed
     hasNearEdge -> SignalAmber
     else -> SignalGreen
   }
   val pillBg = when {
+    allClosed -> SignalAmberBg
     hasOutOfRange -> SignalRedBg
     hasNearEdge -> SignalAmberBg
     else -> SignalGreenBg
+  }
+  val heroStatusText = if (allClosed) {
+    "Closed on DEX"
+  } else {
+    "${uiState.inRangeCount} of ${openActive.size} In Range"
   }
 
   MatteCard {
@@ -596,11 +753,11 @@ private fun HeartbeatSummaryHero(
           verticalAlignment = Alignment.CenterVertically
         ) {
           SignalPill(
-            text = "${uiState.inRangeCount} of ${uiState.enrichedPositions.size} In Range",
+            text = heroStatusText,
             foreground = glowColor,
             background = pillBg,
             showDot = true,
-            pulseDot = true
+            pulseDot = !allClosed
           )
           Surface(
             modifier = Modifier
@@ -696,7 +853,7 @@ private fun HeartbeatSummaryHero(
           horizontalArrangement = Arrangement.SpaceBetween
         ) {
           SummaryStatCol(
-            label = "Est. Fees",
+            label = if (uiState.hasRealUnclaimedFees) "Unclaimed / Est." else "Est. Fees",
             value = "+${LpFormat.usdCompact(uiState.totalEarnedFeesUsd)}",
             valueColor = SignalGreen
           )
@@ -743,12 +900,19 @@ private fun PositionHeartbeatCard(
   position: EnrichedPosition,
   onClick: () -> Unit,
   onRebalance: () -> Unit,
+  onDelete: () -> Unit,
   onOpenDex: () -> Unit
 ) {
   val entity = position.entity
   val eval = position.evaluation
   val protocol = DexProtocol.fromDexId(entity.dexId)
-  val (statusFg, statusBg) = rangeStatusColors(eval.status)
+  val (statusFg, statusBg) = if (entity.isClosedOnChain) {
+    SignalAmber to SignalAmberBg
+  } else {
+    rangeStatusColors(eval.status)
+  }
+  val effectiveFeesUsd = entity.unclaimedFeesUsd ?: eval.estimatedEarnedFeesUsd
+  val effectiveNetPnl = effectiveFeesUsd - eval.concentratedIlUsd
 
   MatteCard(
     modifier = Modifier.testTag("position_card_${entity.id}"),
@@ -800,7 +964,7 @@ private fun PositionHeartbeatCard(
                 color = ZincSecondary
               )
               Text(
-                text = "· ${LpFormat.usdCompact(entity.depositUsd)} · ${String.format(Locale.US, "%.1fx", eval.capitalEfficiencyMultiplier)}",
+                text = "· ${LpFormat.usdCompact(entity.depositUsd)} · ${String.format(Locale.US, "%.1fx", eval.capitalEfficiencyMultiplier)}${if (entity.isOnChainImported) " · On-chain" else ""}",
                 style = MaterialTheme.typography.labelSmall,
                 color = ZincMuted,
                 maxLines = 1,
@@ -811,7 +975,7 @@ private fun PositionHeartbeatCard(
         }
         Spacer(Modifier.width(8.dp))
         SignalPill(
-          text = rangeStatusLabel(eval.status),
+          text = if (entity.isClosedOnChain) "Closed on DEX" else rangeStatusLabel(eval.status),
           foreground = statusFg,
           background = statusBg,
           showDot = true
@@ -856,70 +1020,221 @@ private fun PositionHeartbeatCard(
           modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+          if (entity.isClosedOnChain) {
+            Text(
+              text = "No longer open on ${protocol.shortTag}",
+              style = MaterialTheme.typography.labelMedium,
+              color = SignalAmber,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = "Excluded from active portfolio totals & alerts",
+              style = MaterialTheme.typography.bodySmall,
+              color = ZincMuted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          } else {
+            val primaryLine = if (entity.unclaimedFeesUsd != null) {
+              "Unclaimed ${LpFormat.usdCompact(entity.unclaimedFeesUsd)} · ${LpFormat.usdCompact(eval.estimatedDailyFeeUsd)}/d"
+            } else {
+              "${LpFormat.usdCompact(eval.estimatedDailyFeeUsd)}/day · ${LpFormat.usdSigned(effectiveNetPnl)} net"
+            }
+            Text(
+              text = primaryLine,
+              style = MaterialTheme.typography.labelMedium,
+              color = if (entity.unclaimedFeesUsd != null || effectiveNetPnl >= 0) SignalGreen else SignalRed,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = "${eval.baseAllocationPct}% ${entity.baseSymbol} / ${eval.quoteAllocationPct}% ${entity.quoteSymbol} · IL ${String.format(Locale.US, "%.2f%%", eval.concentratedIlPct)}",
+              style = MaterialTheme.typography.bodySmall,
+              color = ZincMuted,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+        }
+
+        Spacer(Modifier.width(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (entity.isClosedOnChain) {
+            Surface(
+              modifier = Modifier
+                .height(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDelete)
+                .testTag("remove_closed_position_${entity.id}"),
+              shape = CircleShape,
+              color = GraphiteElevated,
+              border = BorderStroke(1.dp, HairlineBorder)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.DeleteOutline,
+                  contentDescription = "Remove closed position",
+                  tint = BoneWhite,
+                  modifier = Modifier.size(15.dp)
+                )
+                Text(
+                  text = "Remove",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = BoneWhite
+                )
+              }
+            }
+          } else {
+            Surface(
+              modifier = Modifier
+                .height(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onRebalance)
+                .testTag("rebalance_position_${entity.id}"),
+              shape = CircleShape,
+              color = GraphiteElevated,
+              border = BorderStroke(1.dp, HairlineBorder)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.SwapHoriz,
+                  contentDescription = "Rebalance swap",
+                  tint = BoneWhite,
+                  modifier = Modifier.size(15.dp)
+                )
+                Text(
+                  text = "Swap",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = BoneWhite
+                )
+              }
+            }
+            Surface(
+              modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onOpenDex),
+              shape = CircleShape,
+              color = GraphiteElevated,
+              border = BorderStroke(1.dp, HairlineBorder)
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                  contentDescription = stringResource(R.string.cd_open_external),
+                  tint = ZincSecondary,
+                  modifier = Modifier.size(15.dp)
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun WatchlistPoolCard(
+  position: EnrichedPosition,
+  onClick: () -> Unit,
+  onDelete: () -> Unit
+) {
+  val entity = position.entity
+  val eval = position.evaluation
+  val protocol = DexProtocol.fromDexId(entity.dexId)
+  val (statusFg, statusBg) = rangeStatusColors(eval.status)
+
+  MatteCard(
+    modifier = Modifier.testTag("watchlist_card_${entity.id}"),
+    onClick = onClick
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        TokenPairAvatar(
+          baseSymbol = entity.baseSymbol,
+          quoteSymbol = entity.quoteSymbol,
+          baseImageUrl = position.livePool?.baseImageUrl ?: entity.baseImageUrl,
+          quoteImageUrl = position.livePool?.quoteImageUrl ?: entity.quoteImageUrl,
+          dexProtocol = protocol,
+          primarySize = 32.dp,
+          ringColor = GraphiteSurface
+        )
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Text(
+              text = entity.pairName,
+              style = MaterialTheme.typography.titleSmall,
+              color = BoneWhite,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false)
+            )
+            Box(
+              modifier = Modifier
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(dexTintColor(protocol))
+            )
+            Text(
+              text = protocol.shortTag,
+              style = MaterialTheme.typography.labelSmall,
+              color = ZincSecondary
+            )
+          }
           Text(
-            text = "${LpFormat.usdCompact(eval.estimatedDailyFeeUsd)}/day · ${LpFormat.usdSigned(eval.netPnlUsd)} net",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (eval.netPnlUsd >= 0) SignalGreen else SignalRed,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          Text(
-            text = "${eval.baseAllocationPct}% ${entity.baseSymbol} / ${eval.quoteAllocationPct}% ${entity.quoteSymbol} · IL ${String.format(Locale.US, "%.2f%%", eval.concentratedIlPct)}",
-            style = MaterialTheme.typography.bodySmall,
+            text = "Live ${LpFormat.ratio(position.currentRatio)} · Target ${LpFormat.ratio(entity.minPairRatio)}–${LpFormat.ratio(entity.maxPairRatio)}",
+            style = MonoCaptionStyle,
             color = ZincMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
         }
+      }
 
-        Spacer(Modifier.width(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          Surface(
-            modifier = Modifier
-              .height(36.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onRebalance)
-              .testTag("rebalance_position_${entity.id}"),
-            shape = CircleShape,
-            color = GraphiteElevated,
-            border = BorderStroke(1.dp, HairlineBorder)
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-              Icon(
-                imageVector = Icons.Default.SwapHoriz,
-                contentDescription = "Rebalance swap",
-                tint = BoneWhite,
-                modifier = Modifier.size(15.dp)
-              )
-              Text(
-                text = "Swap",
-                style = MaterialTheme.typography.labelSmall,
-                color = BoneWhite
-              )
-            }
-          }
-          Surface(
-            modifier = Modifier
-              .size(36.dp)
-              .clip(CircleShape)
-              .clickable(onClick = onOpenDex),
-            shape = CircleShape,
-            color = GraphiteElevated,
-            border = BorderStroke(1.dp, HairlineBorder)
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                contentDescription = stringResource(R.string.cd_open_external),
-                tint = ZincSecondary,
-                modifier = Modifier.size(15.dp)
-              )
-            }
-          }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        SignalPill(
+          text = rangeStatusLabel(eval.status),
+          foreground = statusFg,
+          background = statusBg
+        )
+        IconButton(
+          onClick = onDelete,
+          modifier = Modifier
+            .size(48.dp)
+            .testTag("delete_watchlist_${entity.id}")
+        ) {
+          Icon(
+            imageVector = Icons.Default.DeleteOutline,
+            contentDescription = "Remove from Watchlist",
+            tint = ZincMuted,
+            modifier = Modifier.size(18.dp)
+          )
         }
       }
     }

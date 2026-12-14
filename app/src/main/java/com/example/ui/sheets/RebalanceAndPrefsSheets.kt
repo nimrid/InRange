@@ -1,11 +1,13 @@
 package com.example.ui.sheets
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +46,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,6 +78,7 @@ import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.HairlineSubtle
 import com.example.ui.theme.MatteBlack
 import com.example.ui.theme.SignalAmber
+import com.example.ui.theme.SignalAmberBg
 import com.example.ui.theme.SignalGreen
 import com.example.ui.theme.SignalGreenBg
 import com.example.ui.theme.SignalRed
@@ -236,15 +243,21 @@ fun RebalanceSwapSheet(
                       color = GraphiteElevated,
                       border = BorderStroke(1.dp, HairlineBorder),
                       modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(34.dp)
                         .clip(CircleShape)
                         .clickable { onApplyBalanceFraction(frac) }
                     ) {
-                      Text(
-                        text = lbl,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BoneWhite,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                      )
+                      Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 11.dp)
+                      ) {
+                        Text(
+                          text = lbl,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = BoneWhite
+                        )
+                      }
                     }
                   }
                 }
@@ -265,7 +278,7 @@ fun RebalanceSwapSheet(
           border = BorderStroke(1.dp, HairlineBorder),
           shape = CircleShape,
           modifier = Modifier
-            .height(40.dp)
+            .height(48.dp)
             .testTag("rebalance_flip_button")
         ) {
           Icon(
@@ -288,7 +301,7 @@ fun RebalanceSwapSheet(
           border = BorderStroke(1.dp, HairlineBorder),
           shape = CircleShape,
           modifier = Modifier
-            .height(40.dp)
+            .height(48.dp)
             .testTag("rebalance_refresh_quote_button")
         ) {
           if (state.isQuoting) {
@@ -410,15 +423,21 @@ fun RebalanceSwapSheet(
               color = if (selected) BoneWhite else GraphiteElevated,
               border = if (selected) null else BorderStroke(1.dp, HairlineBorder),
               modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .height(36.dp)
                 .clip(CircleShape)
                 .clickable { onSlippageChange(bps) }
             ) {
-              Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) MatteBlack else ZincSecondary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-              )
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 13.dp)
+              ) {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (selected) MatteBlack else ZincSecondary
+                )
+              }
             }
           }
         }
@@ -588,9 +607,12 @@ fun PreferencesSheet(
   onSavePollInterval: (Int) -> Unit,
   onSaveDefaultDeposit: (Double) -> Unit,
   onRunDiagnostic: () -> Unit,
+  onPinWidget: () -> Unit,
   onDisconnectWallet: () -> Unit
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val isDevnet = uiState.session.cluster == com.example.solana.SolanaCluster.DEVNET
+  var showAdvancedNetwork by remember(isDevnet) { mutableStateOf(isDevnet) }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -641,35 +663,10 @@ fun PreferencesSheet(
         }
       }
 
-      // Solana Network Cluster
+      // Background Alert Checks
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Solana Network",
-          style = MaterialTheme.typography.labelLarge,
-          color = BoneWhite
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          listOf(
-            com.example.solana.SolanaCluster.MAINNET,
-            com.example.solana.SolanaCluster.DEVNET
-          ).forEach { cluster ->
-            PrefChoicePill(
-              label = cluster.displayName,
-              selected = uiState.session.cluster == cluster,
-              onClick = { onSaveCluster(cluster) },
-              modifier = Modifier.weight(1f)
-            )
-          }
-        }
-      }
-
-      // Sweep cadence
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          text = "Background Range Check Cadence",
+          text = "Alert Checks",
           style = MaterialTheme.typography.labelLarge,
           color = BoneWhite
         )
@@ -680,19 +677,21 @@ fun PreferencesSheet(
           listOf(15, 30, 60).forEach { mins ->
             val selected = uiState.session.pollIntervalMinutes == mins
             PrefChoicePill(
-              label = "Every ${mins}m",
+              label = "${mins}m",
               selected = selected,
               onClick = { onSavePollInterval(mins) },
-              modifier = Modifier.weight(1f)
+              modifier = Modifier
+                .weight(1f)
+                .testTag("pref_poll_${mins}m")
             )
           }
         }
       }
 
-      // Default Deposit Size
+      // Default Deposit Size (consistent crisp currency labels)
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Default Range Lab Deposit",
+          text = "Default Deposit",
           style = MaterialTheme.typography.labelLarge,
           color = BoneWhite
         )
@@ -700,13 +699,20 @@ fun PreferencesSheet(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          listOf(500.0, 1000.0, 5000.0).forEach { amount ->
+          listOf(
+            250.0 to "$250",
+            500.0 to "$500",
+            1000.0 to "$1K",
+            5000.0 to "$5K"
+          ).forEach { (amount, label) ->
             val selected = uiState.session.defaultDepositUsd.roundToInt() == amount.roundToInt()
             PrefChoicePill(
-              label = LpFormat.usdCompact(amount),
+              label = label,
               selected = selected,
               onClick = { onSaveDefaultDeposit(amount) },
-              modifier = Modifier.weight(1f)
+              modifier = Modifier
+                .weight(1f)
+                .testTag("pref_deposit_${amount.roundToInt()}")
             )
           }
         }
@@ -714,53 +720,117 @@ fun PreferencesSheet(
 
       HorizontalDivider(color = HairlineSubtle)
 
-      // Market Data Connection & Diagnostics
+      // Home Screen Widget & Quick Share (works on any Android phone)
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MatteBlack,
+        border = BorderStroke(1.dp, HairlineBorder),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Column(
+          modifier = Modifier.padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .padding(end = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+              Text(
+                text = "Home Widget & Quick Share",
+                style = MaterialTheme.typography.labelLarge,
+                color = BoneWhite
+              )
+              Text(
+                text = "Track your top LP range right on your home screen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ZincSecondary
+              )
+            }
+            OutlinedButton(
+              onClick = onPinWidget,
+              border = BorderStroke(1.dp, HairlineBorder),
+              shape = RoundedCornerShape(12.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp),
+              modifier = Modifier
+                .height(48.dp)
+                .testTag("prefs_pin_widget_button")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Widgets,
+                contentDescription = null,
+                tint = BoneWhite,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Pin Widget",
+                style = MaterialTheme.typography.labelMedium,
+                color = BoneWhite,
+                maxLines = 1
+              )
+            }
+          }
+          Text(
+            text = "Tip: Share any Solana mint or DEX link from X or Telegram directly to InRange.",
+            style = MaterialTheme.typography.labelSmall,
+            color = ZincMuted
+          )
+        }
+      }
+
+      // Compact Data Feed status row + on-demand diagnostics
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text(
-            text = "Market Data",
-            style = MaterialTheme.typography.labelLarge,
-            color = BoneWhite
-          )
-          SignalPill(
-            text = uiState.transportMode.label,
-            foreground = SignalGreen,
-            background = SignalGreenBg
-          )
-        }
-
-        Text(
-          text = "Live Solana LP feeds and pool analytics route automatically through InRange's managed Cloudflare gateway with zero API keys stored on your device.",
-          style = MaterialTheme.typography.bodySmall,
-          color = ZincSecondary
-        )
-
-        OutlinedButton(
-          onClick = onRunDiagnostic,
-          enabled = !uiState.isRunningDiagnostic,
-          border = BorderStroke(1.dp, HairlineBorder),
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("test_coingecko_connection_button")
-        ) {
-          if (uiState.isRunningDiagnostic) {
-            CircularProgressIndicator(
-              color = BoneWhite,
-              strokeWidth = 1.8.dp,
-              modifier = Modifier.size(16.dp)
-            )
-          } else {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
             Text(
-              text = "Test Connection",
+              text = "Data Feed",
               style = MaterialTheme.typography.labelLarge,
               color = BoneWhite
             )
+            SignalPill(
+              text = "Live",
+              foreground = SignalGreen,
+              background = SignalGreenBg,
+              showDot = true
+            )
+          }
+          OutlinedButton(
+            onClick = onRunDiagnostic,
+            enabled = !uiState.isRunningDiagnostic,
+            border = BorderStroke(1.dp, HairlineBorder),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            modifier = Modifier
+              .height(48.dp)
+              .testTag("test_coingecko_connection_button")
+          ) {
+            if (uiState.isRunningDiagnostic) {
+              CircularProgressIndicator(
+                color = BoneWhite,
+                strokeWidth = 1.8.dp,
+                modifier = Modifier.size(16.dp)
+              )
+            } else {
+              Text(
+                text = "Test",
+                style = MaterialTheme.typography.labelMedium,
+                color = BoneWhite
+              )
+            }
           }
         }
 
@@ -782,16 +852,11 @@ fun PreferencesSheet(
               modifier = Modifier.padding(12.dp),
               verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-              ) {
-                Text(
-                  text = "${diag.mode.label} · ${diag.message}",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = if (allOk) SignalGreen else if (anyOk) SignalAmber else SignalRed
-                )
-              }
+              Text(
+                text = diag.message,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (allOk) SignalGreen else if (anyOk) SignalAmber else SignalRed
+              )
               diag.endpointChecks.forEach { check ->
                 Row(
                   modifier = Modifier.fillMaxWidth(),
@@ -818,27 +883,86 @@ fun PreferencesSheet(
         }
       }
 
-      // Native Seeker Phone Capabilities Callout
+      // Collapsible Advanced Network section (keeps Devnet out of accidental reach)
       Surface(
         shape = RoundedCornerShape(14.dp),
         color = MatteBlack,
-        border = BorderStroke(1.dp, HairlineBorder),
+        border = BorderStroke(1.dp, if (isDevnet) SignalAmber.copy(alpha = 0.45f) else HairlineSubtle),
         modifier = Modifier.fillMaxWidth()
       ) {
-        Column(
-          modifier = Modifier.padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-          Text(
-            text = "Seeker Phone Features",
-            style = MaterialTheme.typography.labelLarge,
-            color = BoneWhite
-          )
-          Text(
-            text = "• Pin the 4×2 InRange Heartbeat Widget to your home screen for live LP range tracking.\n• Share any Solana mint or DEX link from X or Telegram directly to InRange.",
-            style = MaterialTheme.typography.bodySmall,
-            color = ZincSecondary
-          )
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("prefs_advanced_network_toggle")
+              .clickable { showAdvancedNetwork = !showAdvancedNetwork }
+              .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                text = "Network",
+                style = MaterialTheme.typography.labelLarge,
+                color = BoneWhite
+              )
+              if (isDevnet) {
+                SignalPill(
+                  text = "Devnet",
+                  foreground = SignalAmber,
+                  background = SignalAmberBg
+                )
+              } else {
+                Text(
+                  text = "Mainnet Beta",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = ZincMuted
+                )
+              }
+            }
+            Icon(
+              imageVector = if (showAdvancedNetwork) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+              contentDescription = if (showAdvancedNetwork) "Hide network options" else "Show network options",
+              tint = ZincMuted,
+              modifier = Modifier.size(18.dp)
+            )
+          }
+
+          AnimatedVisibility(visible = showAdvancedNetwork) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                listOf(
+                  com.example.solana.SolanaCluster.MAINNET,
+                  com.example.solana.SolanaCluster.DEVNET
+                ).forEach { cluster ->
+                  PrefChoicePill(
+                    label = cluster.displayName,
+                    selected = uiState.session.cluster == cluster,
+                    onClick = { onSaveCluster(cluster) },
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("pref_cluster_${cluster.name.lowercase()}")
+                  )
+                }
+              }
+              Text(
+                text = "Devnet is for testing only — live pool feeds and Jupiter swaps require Mainnet.",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isDevnet) SignalAmber else ZincMuted
+              )
+            }
+          }
         }
       }
 
@@ -953,7 +1077,7 @@ private fun PrefChoicePill(
     color = if (selected) BoneWhite else MatteBlack,
     border = BorderStroke(1.dp, if (selected) BoneWhite else HairlineBorder),
     modifier = modifier
-      .height(44.dp)
+      .height(48.dp)
       .clip(RoundedCornerShape(12.dp))
       .clickable(onClick = onClick)
   ) {
@@ -961,7 +1085,8 @@ private fun PrefChoicePill(
       Text(
         text = label,
         style = MaterialTheme.typography.labelMedium,
-        color = if (selected) MatteBlack else BoneWhite
+        color = if (selected) MatteBlack else BoneWhite,
+        maxLines = 1
       )
     }
   }

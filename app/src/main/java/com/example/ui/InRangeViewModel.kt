@@ -80,6 +80,7 @@ data class EnrichedPosition(
 data class RangeLabState(
   val pool: PoolOpportunity,
   val editingPositionId: Long? = null,
+  val isEditingWatchlist: Boolean = false,
   val candles: List<OhlcvCandle> = emptyList(),
   val timeframe: String = "hour",
   val isLoadingChart: Boolean = false,
@@ -90,20 +91,35 @@ data class RangeLabState(
   val tradeMinVolumeUsd: Double = 0.0,
   val liquidityEvents: List<PoolLiquidityEvent> = emptyList(),
   val isLoadingLiquidityEvents: Boolean = false,
+  val alternativePools: List<PoolOpportunity> = emptyList(),
+  val isLoadingAlternatives: Boolean = false,
   val liveStats: LivePoolStatsSnapshot? = null,
   val isStreamingLive: Boolean = false,
   val lowerPctOffset: Float = -15f, // e.g. -15% below current ratio
   val upperPctOffset: Float = 15f,  // e.g. +15% above current ratio
   val depositUsd: Double = 1000.0,
   val dlmmShape: DlmmShape = DlmmShape.SPOT,
-  val maxIlAlertPct: Float = 4.0f,
-  val liquidityFloorMultiplier: Float = 0.5f // alert if TVL drops below 50% of current
+  val nearEdgeBufferPct: Float = 10.0f, // 0f disables near-edge alert
+  val maxIlAlertPct: Float = 4.0f,      // 0f disables max-IL alert
+  val liquidityFloorMultiplier: Float = 0.5f // 0f disables TVL-drop alert; 0.5f alerts at -50% TVL
 ) {
+  val isTightPeggedPair: Boolean
+    get() = LpMathEngine.isStableOrPeggedPair(pool.baseSymbol, pool.quoteSymbol, pool.pairRatio)
+
   val minRatio: Double
     get() = (pool.pairRatio * (1.0 + lowerPctOffset / 100.0)).coerceAtLeast(1e-12)
 
   val maxRatio: Double
-    get() = (pool.pairRatio * (1.0 + upperPctOffset / 100.0)).coerceAtLeast(minRatio * 1.01)
+    get() = (pool.pairRatio * (1.0 + upperPctOffset / 100.0)).coerceAtLeast(minRatio * 1.0005)
+
+  val isSingleSidedAboveSpot: Boolean
+    get() = !pool.dexProtocol.isFullRangeAmm && pool.pairRatio < minRatio
+
+  val isSingleSidedBelowSpot: Boolean
+    get() = !pool.dexProtocol.isFullRangeAmm && pool.pairRatio > maxRatio
+
+  val isSingleSided: Boolean
+    get() = isSingleSidedAboveSpot || isSingleSidedBelowSpot
 
   val projectedEval: RangeEvaluation
     get() = LpMathEngine.evaluatePosition(
@@ -116,8 +132,34 @@ data class RangeLabState(
       reserveUsd = pool.reserveUsd,
       feeTierBps = pool.feeTierBps,
       elapsedHours = 24.0,
+      nearEdgeBufferPct = nearEdgeBufferPct.toDouble(),
       isFullRangeAmm = pool.dexProtocol.isFullRangeAmm
     )
+
+  /**
+   * Projected daily fee rate once price is inside [minRatio, maxRatio].
+   * Matches projectedEval.estimatedDailyFeeUsd for in-range positions, and gives
+   * single-sided LPs an honest preview of active fee velocity once price enters.
+   */
+  val projectedActiveDailyFeeUsd: Double
+    get() = if (!isSingleSided) {
+      projectedEval.estimatedDailyFeeUsd
+    } else {
+      val mid = kotlin.math.sqrt(minRatio * maxRatio)
+      LpMathEngine.evaluatePosition(
+        entryRatio = mid,
+        currentRatio = mid,
+        minRatio = minRatio,
+        maxRatio = maxRatio,
+        depositUsd = depositUsd,
+        volume24hUsd = pool.volume24hUsd,
+        reserveUsd = pool.reserveUsd,
+        feeTierBps = pool.feeTierBps,
+        elapsedHours = 24.0,
+        nearEdgeBufferPct = nearEdgeBufferPct.toDouble(),
+        isFullRangeAmm = false
+      ).estimatedDailyFeeUsd
+    }
 
   val worstCaseBoundIlPct: Double
     get() = LpMathEngine.worstCaseBoundIlPct(
@@ -172,6 +214,7 @@ data class InRangeUiState(
   val selectedDexFilter: DexProtocol = DexProtocol.ALL,
   val selectedScreenerPreset: ScreenerPreset = ScreenerPreset.ALL_LIVE,
   val selectedSort: PoolSortOption = PoolSortOption.BEST_YIELD,
+  val hasCustomScreenerSort: Boolean = false,
   val walletOnlyFilter: Boolean = false,
   val searchQuery: String = "",
   val discoverPools: List<PoolOpportunity> = emptyList(),
@@ -197,6 +240,7 @@ data class InRangeUiState(
   val solPriceUsd: Double? = null,
   val isLoadingPools: Boolean = false,
   val isCheckingAlerts: Boolean = false,
+  val isSyncingOnChain: Boolean = false,
   val isBusyMwa: Boolean = false,
   val busyMwaLabel: String? = null,
   val poolsError: String? = null,
@@ -215,23 +259,38 @@ data class InRangeUiState(
   val isMwaConnected: Boolean
     get() = session.connectionMode == ConnectionMode.MWA_CONNECTED && !session.publicKeyBase58.isNullOrBlank()
 
+  val activePositions: List<EnrichedPosition>
+    get() = enrichedPositions.filter { !it.entity.isWatchlist }
+
+  val openActivePositions: List<EnrichedPosition>
+    get() = activePositions.filter { !it.entity.isClosedOnChain }
+
+  val watchlistPositions: List<EnrichedPosition>
+    get() = enrichedPositions.filter { it.entity.isWatchlist }
+
+  val hasImportedOnChainPositions: Boolean
+    get() = activePositions.any { it.entity.isOnChainImported }
+
+  val hasRealUnclaimedFees: Boolean
+    get() = openActivePositions.any { it.entity.unclaimedFeesUsd != null }
+
   val totalDepositUsd: Double
-    get() = enrichedPositions.sumOf { it.entity.depositUsd }
+    get() = openActivePositions.sumOf { it.entity.depositUsd }
 
   val totalDailyFeeRunRateUsd: Double
-    get() = enrichedPositions.sumOf { it.evaluation.estimatedDailyFeeUsd }
+    get() = openActivePositions.sumOf { it.evaluation.estimatedDailyFeeUsd }
 
   val totalEarnedFeesUsd: Double
-    get() = enrichedPositions.sumOf { it.evaluation.estimatedEarnedFeesUsd }
+    get() = openActivePositions.sumOf { it.entity.unclaimedFeesUsd ?: it.evaluation.estimatedEarnedFeesUsd }
 
   val totalIlUsd: Double
-    get() = enrichedPositions.sumOf { it.evaluation.concentratedIlUsd }
+    get() = openActivePositions.sumOf { it.evaluation.concentratedIlUsd }
 
   val totalNetPnlUsd: Double
     get() = totalEarnedFeesUsd - totalIlUsd
 
   val inRangeCount: Int
-    get() = enrichedPositions.count {
+    get() = openActivePositions.count {
       it.evaluation.status == RangeStatus.IN_RANGE || it.evaluation.status == RangeStatus.NEAR_EDGE
     }
 
@@ -306,7 +365,7 @@ data class InRangeUiState(
         matchesDex && matchesQuery && isInvestable
       }
 
-      if (isScreenerMode) {
+      if (isScreenerMode && !hasCustomScreenerSort) {
         return base
       }
 
@@ -331,6 +390,20 @@ data class InRangeUiState(
 }
 
 class InRangeViewModel(application: Application) : AndroidViewModel(application) {
+  companion object {
+    private val BOUNDARY_BASE58_REGEX = Regex("""(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])""")
+
+    /**
+     * Extracts the first valid 32-byte Solana Base58 public key from shared text or DEX URLs,
+     * ignoring 88-char transaction signatures and arbitrary URL path segments.
+     */
+    internal fun extractSharedSolanaAddress(rawText: String): String? {
+      return BOUNDARY_BASE58_REGEX.findAll(rawText)
+        .map { it.value }
+        .firstOrNull { Base58.isValidSolanaPublicKey(it) }
+    }
+  }
+
   private val appContext = application.applicationContext
   private val sessionStore = WalletSessionStore(appContext)
   private val repository = LpPositionRepository(InRangeDatabase.getInstance(appContext).dao())
@@ -661,7 +734,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     val now = System.currentTimeMillis()
     val cooldownMs = 10 * 60_000L
     val matchingPositions = _uiState.value.enrichedPositions.filter {
-      it.entity.poolAddress == poolAddress && it.entity.alertsEnabled
+      it.entity.poolAddress == poolAddress && it.entity.alertsEnabled && !it.entity.isClosedOnChain
     }
     for (pos in matchingPositions) {
       val e = pos.entity
@@ -675,11 +748,8 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
       lastLiveBreachAlertMillis[e.id] = now
       val direction = if (breachedHigh) "above upper bound" else "below lower bound"
       val alertType = if (breachedHigh) "OUT_OF_RANGE_HIGH" else "OUT_OF_RANGE_LOW"
-      val headline = if (isFullRangeAmm) {
-        "${e.pairName} crossed price alert"
-      } else {
-        "${e.pairName} exited range live"
-      }
+      val watchPrefix = if (e.isWatchlist) "[Watch] " else ""
+      val headline = "$watchPrefix${if (isFullRangeAmm) "${e.pairName} crossed price alert" else "${e.pairName} exited range live"}"
       val detail = if (isFullRangeAmm) {
         "Live trade crossed $direction. Full-range LP stays 50/50 and keeps earning fees."
       } else {
@@ -779,6 +849,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update {
       it.copy(
         selectedScreenerPreset = preset,
+        hasCustomScreenerSort = false,
         walletOnlyFilter = if (preset != ScreenerPreset.ALL_LIVE) false else it.walletOnlyFilter,
         screenerPools = emptyList(),
         screenerPage = 1,
@@ -960,16 +1031,16 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun selectSort(sort: PoolSortOption) {
-    loadMoreJob?.cancel()
     _uiState.update {
       it.copy(
         selectedSort = sort,
-        selectedScreenerPreset = ScreenerPreset.ALL_LIVE,
-        screenerPools = emptyList(),
-        isLoadingScreener = false,
-        isLoadingMorePools = false
+        hasCustomScreenerSort = it.selectedScreenerPreset != ScreenerPreset.ALL_LIVE
       )
     }
+  }
+
+  fun resetScreenerSortToDefault() {
+    _uiState.update { it.copy(hasCustomScreenerSort = false) }
   }
 
   fun toggleWalletOnlyFilter() {
@@ -1125,34 +1196,82 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
 
   fun openRangeLab(pool: PoolOpportunity, existingPosition: TrackedPositionEntity? = null) {
     val defaultDeposit = existingPosition?.depositUsd ?: _uiState.value.session.defaultDepositUsd
-    val lowerPct = if (existingPosition != null && pool.pairRatio > 0) {
-      (((existingPosition.minPairRatio / pool.pairRatio) - 1.0) * 100.0).toFloat().coerceIn(-75f, -2f)
-    } else -15f
-    val upperPct = if (existingPosition != null && pool.pairRatio > 0) {
-      (((existingPosition.maxPairRatio / pool.pairRatio) - 1.0) * 100.0).toFloat().coerceIn(2f, 120f)
-    } else 15f
+    val isTightPair = LpMathEngine.isStableOrPeggedPair(pool.baseSymbol, pool.quoteSymbol, pool.pairRatio)
+    val defaultOffset = if (isTightPair) 0.5f else 15f
+    val lowerPct = if (existingPosition != null && pool.pairRatio > 0.0) {
+      (((existingPosition.minPairRatio / pool.pairRatio) - 1.0) * 100.0).toFloat().coerceIn(-95f, 200f)
+    } else -defaultOffset
+    val rawUpperPct = if (existingPosition != null && pool.pairRatio > 0.0) {
+      (((existingPosition.maxPairRatio / pool.pairRatio) - 1.0) * 100.0).toFloat().coerceIn(-94f, 300f)
+    } else defaultOffset
+    val upperPct = maxOf(rawUpperPct, lowerPct + if (isTightPair) 0.1f else 0.5f)
+
+    val tvlMultiplier = when {
+      existingPosition == null -> 0.5f
+      existingPosition.minLiquidityFloorUsd <= 0.0 -> 0f
+      pool.reserveUsd > 0.0 -> {
+        val ratio = (existingPosition.minLiquidityFloorUsd / pool.reserveUsd).toFloat()
+        when {
+          ratio >= 0.6f -> 0.7f
+          ratio >= 0.4f -> 0.5f
+          else -> 0.3f
+        }
+      }
+      else -> 0.5f
+    }
 
     val cachedStats = _uiState.value.liveStatsByPool[pool.poolAddress]
+    val cachedAlts = findAlternativeVenuePools(pool, _livePoolsMap.value.values)
     _uiState.update {
       it.copy(
         rangeLab = RangeLabState(
           pool = pool,
           editingPositionId = existingPosition?.id,
+          isEditingWatchlist = existingPosition?.isWatchlist ?: false,
           isLoadingChart = true,
           isLoadingIntel = true,
           isLoadingTrades = true,
           isLoadingLiquidityEvents = pool.dexProtocol.supportsLiquidityEvents,
+          alternativePools = cachedAlts,
+          isLoadingAlternatives = true,
           liveStats = cachedStats,
           isStreamingLive = it.wsConnectionState == StreamConnectionState.LIVE,
           lowerPctOffset = lowerPct,
           upperPctOffset = upperPct,
           depositUsd = defaultDeposit,
-          maxIlAlertPct = existingPosition?.maxIlAlertPct?.toFloat() ?: 4.0f
+          nearEdgeBufferPct = existingPosition?.nearEdgeBufferPct?.toFloat() ?: 10.0f,
+          maxIlAlertPct = existingPosition?.maxIlAlertPct?.toFloat() ?: 4.0f,
+          liquidityFloorMultiplier = tvlMultiplier
         )
       )
     }
     syncWebSocketSubscriptions()
     loadRangeLabData(pool, timeframe = "hour")
+  }
+
+  private fun findAlternativeVenuePools(
+    pool: PoolOpportunity,
+    candidates: Collection<PoolOpportunity>
+  ): List<PoolOpportunity> {
+    if (pool.baseMint.isBlank() || pool.quoteMint.isBlank()) return emptyList()
+    val targetPair = setOf(pool.baseMint, pool.quoteMint)
+    return candidates
+      .asSequence()
+      .filter { cand ->
+        cand.poolAddress != pool.poolAddress &&
+          cand.baseMint.isNotBlank() &&
+          cand.quoteMint.isNotBlank() &&
+          setOf(cand.baseMint, cand.quoteMint) == targetPair &&
+          cand.reserveUsd >= 1_000.0
+      }
+      .distinctBy { it.poolAddress }
+      .sortedWith(
+        compareByDescending<PoolOpportunity> { it.dailyFeePer1kUsd }
+          .thenByDescending { it.volume24hUsd }
+          .thenByDescending { it.reserveUsd }
+      )
+      .take(8)
+      .toList()
   }
 
   fun openPositionInRangeLab(enriched: EnrichedPosition) {
@@ -1234,11 +1353,22 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
           )
         }
       } else null
+      val altSearchDef = async {
+        val pairQuery = "${pool.baseSymbol} ${pool.quoteSymbol}".trim()
+        if (pairQuery.length >= 3) {
+          coinGeckoClient.searchSolanaPools(pairQuery, proxy).getOrDefault(emptyList())
+        } else emptyList()
+      }
 
       val candles = candlesDef.await().getOrDefault(emptyList())
       val intel = intelDef.await()
       val trades = tradesDef.await().getOrDefault(emptyList())
       val liqEvents = liqDef?.await()?.getOrDefault(emptyList()) ?: emptyList()
+      val altSearchPools = altSearchDef.await()
+      if (altSearchPools.isNotEmpty()) {
+        _livePoolsMap.update { existing -> existing + altSearchPools.associateBy { it.poolAddress } }
+      }
+      val alternatives = findAlternativeVenuePools(pool, _livePoolsMap.value.values + altSearchPools)
 
       _uiState.update { current ->
         val lab = current.rangeLab
@@ -1278,7 +1408,9 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
               recentTrades = mergedTrades,
               isLoadingTrades = false,
               liquidityEvents = liqEvents,
-              isLoadingLiquidityEvents = false
+              isLoadingLiquidityEvents = false,
+              alternativePools = alternatives,
+              isLoadingAlternatives = false
             )
           )
         }
@@ -1343,10 +1475,80 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   fun updateRangeLabBounds(lowerPct: Float, upperPct: Float) {
     _uiState.update { current ->
       val lab = current.rangeLab ?: return@update current
+      val isTight = lab.isTightPeggedPair
+      val minLimit = if (isTight) -15f else -90f
+      val maxLimit = if (isTight) 15f else 150f
+      val minGap = if (isTight) 0.1f else 1.0f
+
+      val lowerChanged = kotlin.math.abs(lowerPct - lab.lowerPctOffset) > 0.0001f
+      val upperChanged = kotlin.math.abs(upperPct - lab.upperPctOffset) > 0.0001f
+
+      var newLower = lowerPct.coerceIn(minLimit, maxLimit - minGap)
+      var newUpper = upperPct.coerceIn(minLimit + minGap, maxLimit)
+
+      if (newLower > newUpper - minGap) {
+        when {
+          lowerChanged && !upperChanged -> {
+            newUpper = (newLower + minGap).coerceAtMost(maxLimit)
+            newLower = (newUpper - minGap).coerceAtLeast(minLimit)
+          }
+          upperChanged && !lowerChanged -> {
+            newLower = (newUpper - minGap).coerceAtLeast(minLimit)
+            newUpper = (newLower + minGap).coerceAtMost(maxLimit)
+          }
+          else -> {
+            newUpper = (newLower + minGap).coerceAtMost(maxLimit)
+          }
+        }
+      }
+
       current.copy(
         rangeLab = lab.copy(
-          lowerPctOffset = lowerPct.coerceIn(-75f, -2f),
-          upperPctOffset = upperPct.coerceIn(2f, 120f)
+          lowerPctOffset = newLower,
+          upperPctOffset = newUpper
+        )
+      )
+    }
+  }
+
+  fun updateRangeLabExactPrices(minPrice: Double?, maxPrice: Double?) {
+    val lab = _uiState.value.rangeLab ?: return
+    val spot = lab.pool.pairRatio
+    if (!spot.isFinite() || spot <= 0.0) return
+    val targetMin = minPrice ?: lab.minRatio
+    val targetMax = maxPrice ?: lab.maxRatio
+    if (!targetMin.isFinite() || !targetMax.isFinite() || targetMin <= 0.0 || targetMax <= 0.0) {
+      showToast("Enter a valid positive price.", isError = true)
+      return
+    }
+    if (targetMax <= targetMin * 1.0005) {
+      showToast("Upper price must be higher than lower price.", isError = true)
+      return
+    }
+    val lowerPct = (((targetMin / spot) - 1.0) * 100.0).toFloat().coerceIn(-99.5f, 800f)
+    val upperPct = (((targetMax / spot) - 1.0) * 100.0).toFloat().coerceIn(-99.4f, 900f)
+    if (upperPct <= lowerPct + 0.05f) {
+      showToast("Range is too narrow to apply.", isError = true)
+      return
+    }
+    _uiState.update { cur ->
+      val active = cur.rangeLab ?: return@update cur
+      cur.copy(rangeLab = active.copy(lowerPctOffset = lowerPct, upperPctOffset = upperPct))
+    }
+  }
+
+  fun updateRangeLabAlertGuards(
+    nearEdgePct: Float? = null,
+    maxIlPct: Float? = null,
+    tvlDropMultiplier: Float? = null
+  ) {
+    _uiState.update { cur ->
+      val lab = cur.rangeLab ?: return@update cur
+      cur.copy(
+        rangeLab = lab.copy(
+          nearEdgeBufferPct = (nearEdgePct ?: lab.nearEdgeBufferPct).coerceIn(0f, 35f),
+          maxIlAlertPct = (maxIlPct ?: lab.maxIlAlertPct).coerceIn(0f, 50f),
+          liquidityFloorMultiplier = (tvlDropMultiplier ?: lab.liquidityFloorMultiplier).coerceIn(0f, 0.9f)
         )
       )
     }
@@ -1402,12 +1604,17 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     syncWebSocketSubscriptions()
   }
 
-  fun saveRangeLabPosition() {
+  fun saveRangeLabPosition(asWatchlist: Boolean = false) {
     val lab = _uiState.value.rangeLab ?: return
     val pool = lab.pool
     viewModelScope.launch {
       val existing = lab.editingPositionId?.let { id ->
         _uiState.value.enrichedPositions.firstOrNull { it.entity.id == id }?.entity
+      }
+      val minLiqFloor = if (lab.liquidityFloorMultiplier <= 0f) {
+        0.0
+      } else {
+        (pool.reserveUsd * lab.liquidityFloorMultiplier).coerceAtLeast(1_000.0)
       }
       val entity = TrackedPositionEntity(
         id = lab.editingPositionId ?: 0L,
@@ -1428,15 +1635,23 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
         entryPairRatio = existing?.entryPairRatio ?: pool.pairRatio,
         minPairRatio = lab.minRatio,
         maxPairRatio = lab.maxRatio,
-        minLiquidityFloorUsd = (pool.reserveUsd * lab.liquidityFloorMultiplier).coerceAtLeast(10_000.0),
+        minLiquidityFloorUsd = minLiqFloor,
         maxIlAlertPct = lab.maxIlAlertPct.toDouble(),
+        nearEdgeBufferPct = lab.nearEdgeBufferPct.toDouble(),
         alertsEnabled = existing?.alertsEnabled ?: true,
         lastObservedRatio = pool.pairRatio,
         lastObservedReserveUsd = pool.reserveUsd,
         lastObservedVolume24h = pool.volume24hUsd,
         lastCheckedAtMillis = System.currentTimeMillis(),
         createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis(),
-        lastTriggeredAtMillis = existing?.lastTriggeredAtMillis ?: 0L
+        lastTriggeredAtMillis = existing?.lastTriggeredAtMillis ?: 0L,
+        isWatchlist = asWatchlist,
+        isOnChainImported = if (asWatchlist) false else (existing?.isOnChainImported ?: false),
+        positionAddress = if (asWatchlist) null else existing?.positionAddress,
+        sourceWalletAddress = if (asWatchlist) null else existing?.sourceWalletAddress,
+        unclaimedFeesUsd = if (asWatchlist) null else existing?.unclaimedFeesUsd,
+        onChainSyncedAtMillis = if (asWatchlist) 0L else (existing?.onChainSyncedAtMillis ?: 0L),
+        isClosedOnChain = if (asWatchlist) false else (existing?.isClosedOnChain ?: false)
       )
       repository.savePosition(entity)
       runCatching { LpAlertWorker.schedule(appContext, _uiState.value.session.pollIntervalMinutes) }
@@ -1445,7 +1660,11 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
         it.copy(
           rangeLab = null,
           selectedTab = InRangeTab.HOME,
-          toastMessage = "Range guard armed for ${pool.name}",
+          toastMessage = if (asWatchlist) {
+            "Saved ${pool.name} to Watchlist"
+          } else {
+            "Range guard armed for ${pool.name}"
+          },
           toastIsError = false
         )
       }
@@ -1571,7 +1790,12 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     pos: DiscoveredLpPosition,
     existingEntities: List<TrackedPositionEntity>
   ): TrackedPositionEntity? {
-    val samePool = existingEntities.filter { it.poolAddress == pos.poolAddress }
+    // 1. Exact on-chain position address match is unambiguous across multiple positions in the same pool
+    if (pos.positionAddress.isNotBlank()) {
+      existingEntities.firstOrNull { !it.positionAddress.isNullOrBlank() && it.positionAddress == pos.positionAddress }
+        ?.let { return it }
+    }
+    val samePool = existingEntities.filter { it.poolAddress == pos.poolAddress && !it.isWatchlist }
     if (samePool.isEmpty()) return null
     val hasMultipleInScan = (_uiState.value.walletLpScan?.discovered?.count { it.poolAddress == pos.poolAddress } ?: 0) > 1
     // When multiple distinct ranges exist in the same pool, match by bounds (within 2%) so we don't overwrite sibling positions.
@@ -1584,8 +1808,11 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun importDiscoveredPosition(pos: DiscoveredLpPosition) {
+    val scannedWallet = _uiState.value.walletLpScan?.lastScannedWallet
+      ?: _uiState.value.walletLpScan?.walletInput?.trim()?.takeIf { Base58.isValidSolanaPublicKey(it) }
+      ?: _uiState.value.session.publicKeyBase58
     viewModelScope.launch {
-      persistDiscoveredPosition(pos)
+      persistDiscoveredPosition(pos, walletAddress = scannedWallet)
       runCatching { LpAlertWorker.schedule(appContext, _uiState.value.session.pollIntervalMinutes) }
       runCatching { InRangeWidgetProvider.requestWidgetRefresh(appContext) }
       showToast("Imported ${pos.pairName} (${pos.dexProtocol.shortTag}) into Heartbeat")
@@ -1596,11 +1823,14 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     val discovered = _uiState.value.walletLpScan?.discovered.orEmpty()
     val toImport = discovered.filter { !isDiscoveredPositionTracked(it) }
     if (toImport.isEmpty()) return
+    val scannedWallet = _uiState.value.walletLpScan?.lastScannedWallet
+      ?: _uiState.value.walletLpScan?.walletInput?.trim()?.takeIf { Base58.isValidSolanaPublicKey(it) }
+      ?: _uiState.value.session.publicKeyBase58
     viewModelScope.launch {
       val currentDb = repository.getAllPositionsOnce().toMutableList()
       var imported = 0
       for (pos in toImport) {
-        val saved = persistDiscoveredPosition(pos, currentDb)
+        val saved = persistDiscoveredPosition(pos, walletAddress = scannedWallet, existingSnapshot = currentDb)
         currentDb.removeAll { it.id == saved.id }
         currentDb.add(saved)
         imported++
@@ -1618,11 +1848,116 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  /**
+   * One-tap on-chain sync for all imported LP positions: re-scans their source wallet(s),
+   * refreshes balances, unclaimed fees, and bounds, and flags closed positions as Closed on DEX.
+   */
+  fun syncImportedOnChainPositions() {
+    if (_uiState.value.isSyncingOnChain) return
+    val session = _uiState.value.session
+    val rpcUrl = session.effectiveRpcUrl
+    val proxy = session.effectiveProxyBaseUrl
+
+    viewModelScope.launch {
+      val allDb = repository.getAllPositionsOnce()
+      val imported = allDb.filter { it.isOnChainImported && !it.isWatchlist }
+      val walletsToScan = buildList {
+        imported.mapNotNull { it.sourceWalletAddress?.takeIf { addr -> Base58.isValidSolanaPublicKey(addr) } }
+          .forEach { add(it) }
+        session.publicKeyBase58?.takeIf { Base58.isValidSolanaPublicKey(it) }?.let { add(it) }
+      }.distinct()
+
+      if (walletsToScan.isEmpty()) {
+        openWalletLpScanner()
+        showToast("Scan a wallet address once to link on-chain sync.")
+        return@launch
+      }
+
+      _uiState.update { it.copy(isSyncingOnChain = true) }
+      val now = System.currentTimeMillis()
+      var updatedCount = 0
+      var closedCount = 0
+      var scanErrors = 0
+      val workingDb = allDb.toMutableList()
+
+      for (wallet in walletsToScan) {
+        val scanResult = walletLpScanner.scanWallet(
+          walletAddress = wallet,
+          rpcUrl = rpcUrl,
+          proxyBaseUrl = proxy
+        )
+        val res = scanResult.getOrNull()
+        if (res == null) {
+          scanErrors++
+          continue
+        }
+
+        val matchedEntityIds = HashSet<Long>()
+        val walletEntities = workingDb.filter {
+          it.isOnChainImported && !it.isWatchlist &&
+            (it.sourceWalletAddress == wallet || (it.sourceWalletAddress.isNullOrBlank() && wallet == session.publicKeyBase58))
+        }
+
+        for (disc in res.positions) {
+          val match = findMatchingTrackedEntity(disc, walletEntities)
+          if (match != null) {
+            matchedEntityIds.add(match.id)
+            val saved = persistDiscoveredPosition(disc, walletAddress = wallet, existingSnapshot = listOf(match))
+            workingDb.removeAll { it.id == saved.id }
+            workingDb.add(saved)
+            updatedCount++
+          }
+        }
+
+        // Only mark missing positions closed when their specific DEX protocol scanned cleanly without warnings
+        val dlmmWarn = res.warnings.any { it.contains("DLMM", ignoreCase = true) }
+        val dammWarn = res.warnings.any { it.contains("DAMM", ignoreCase = true) }
+        val nftWarn = res.warnings.any { it.contains("Orca", ignoreCase = true) || it.contains("Raydium", ignoreCase = true) }
+
+        for (entity in walletEntities) {
+          if (entity.id in matchedEntityIds || entity.isClosedOnChain) continue
+          val proto = DexProtocol.fromDexId(entity.dexId)
+          val protoHadWarning = when (proto) {
+            DexProtocol.METEORA -> dlmmWarn
+            DexProtocol.METEORA_DAMM -> dammWarn
+            DexProtocol.ORCA, DexProtocol.RAYDIUM -> nftWarn
+            else -> true
+          }
+          if (!protoHadWarning) {
+            val markedClosed = entity.copy(
+              isClosedOnChain = true,
+              onChainSyncedAtMillis = now
+            )
+            repository.savePosition(markedClosed)
+            workingDb.removeAll { it.id == entity.id }
+            workingDb.add(markedClosed)
+            closedCount++
+          }
+        }
+      }
+
+      runCatching { InRangeWidgetProvider.requestWidgetRefresh(appContext) }
+      _uiState.update { it.copy(isSyncingOnChain = false) }
+      when {
+        scanErrors > 0 && updatedCount == 0 && closedCount == 0 ->
+          showToast("On-chain sync couldn't reach Solana RPC. Try again shortly.", isError = true)
+        closedCount > 0 ->
+          showToast("Synced $updatedCount active · $closedCount closed on DEX")
+        updatedCount > 0 ->
+          showToast("Synced $updatedCount on-chain position${if (updatedCount == 1) "" else "s"}")
+        else ->
+          showToast("On-chain positions are up to date")
+      }
+    }
+  }
+
   private suspend fun persistDiscoveredPosition(
     pos: DiscoveredLpPosition,
+    walletAddress: String? = null,
     existingSnapshot: List<TrackedPositionEntity> = _uiState.value.enrichedPositions.map { it.entity }
   ): TrackedPositionEntity {
     val existing = findMatchingTrackedEntity(pos, existingSnapshot)
+    val now = System.currentTimeMillis()
     val entity = TrackedPositionEntity(
       id = existing?.id ?: 0L,
       poolAddress = pos.poolAddress,
@@ -1642,15 +1977,23 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
       entryPairRatio = existing?.entryPairRatio ?: pos.currentRatio,
       minPairRatio = pos.minPairRatio,
       maxPairRatio = pos.maxPairRatio,
-      minLiquidityFloorUsd = (pos.reserveUsd * 0.5).coerceAtLeast(10_000.0),
+      minLiquidityFloorUsd = existing?.minLiquidityFloorUsd ?: (pos.reserveUsd * 0.5).coerceAtLeast(10_000.0),
       maxIlAlertPct = existing?.maxIlAlertPct ?: 4.0,
+      nearEdgeBufferPct = existing?.nearEdgeBufferPct ?: 10.0,
       alertsEnabled = existing?.alertsEnabled ?: true,
       lastObservedRatio = pos.currentRatio,
       lastObservedReserveUsd = pos.reserveUsd,
       lastObservedVolume24h = pos.volume24hUsd,
-      lastCheckedAtMillis = System.currentTimeMillis(),
+      lastCheckedAtMillis = now,
       createdAtMillis = existing?.createdAtMillis ?: pos.createdAtMillis,
-      lastTriggeredAtMillis = existing?.lastTriggeredAtMillis ?: 0L
+      lastTriggeredAtMillis = existing?.lastTriggeredAtMillis ?: 0L,
+      isWatchlist = false,
+      isOnChainImported = true,
+      positionAddress = pos.positionAddress.ifBlank { existing?.positionAddress },
+      sourceWalletAddress = walletAddress ?: existing?.sourceWalletAddress,
+      unclaimedFeesUsd = pos.unclaimedFeesUsd,
+      onChainSyncedAtMillis = now,
+      isClosedOnChain = false
     )
     val id = repository.savePosition(entity)
     return entity.copy(id = id)
@@ -1681,14 +2024,13 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
         dexId = dexId,
         baseMint = baseMint,
         quoteMint = quoteMint,
-        severity = "CRITICAL",
-        alertType = "NEAR_EDGE",
-        headline = "$pairName approaching range edge",
-        detail = "Live CoinGecko ratio is within 4% of your upper bound. Tap Rebalance Swap to adjust via Jupiter + MWA."
+        severity = "WARNING",
+        alertType = "TEST_PUSH",
+        headline = "[Test] $pairName alert delivery OK",
+        detail = "Push alerts are working. Tap to preview one-tap Jupiter rebalance."
       )
-      repository.logAlert(event)
       LpNotificationManager.postAlertNotification(appContext, event)
-      showToast("Test push alert sent — tap it to jump into Rebalance Swap.")
+      showToast("Test notification sent — tap it to preview Rebalance Swap.")
     }
   }
 
@@ -1699,7 +2041,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
   fun handleSharedText(rawText: String) {
     val cleaned = rawText.trim()
     if (cleaned.isBlank()) return
-    val base58Match = Regex("""[1-9A-HJ-NP-Za-km-z]{32,44}""").find(cleaned)?.value
+    val base58Match = extractSharedSolanaAddress(cleaned)
     val tickerMatch = Regex("""\$([A-Za-z0-9]{2,10})""").find(cleaned)?.groupValues?.getOrNull(1)
     val query = base58Match ?: tickerMatch ?: cleaned.take(44)
 
@@ -1709,7 +2051,7 @@ class InRangeViewModel(application: Application) : AndroidViewModel(application)
     if (base58Match != null) {
       val proxy = _uiState.value.session.effectiveProxyBaseUrl
       viewModelScope.launch {
-        showToast("Inspecting shared Solana address via CoinGecko...")
+        showToast("Inspecting shared Solana address...")
         val exactPool = coinGeckoClient.fetchPoolByAddress(base58Match, proxy).getOrNull()
         if (exactPool != null) {
           _livePoolsMap.update { it + (exactPool.poolAddress to exactPool) }

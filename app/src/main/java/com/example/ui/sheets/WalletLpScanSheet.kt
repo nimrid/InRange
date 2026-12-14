@@ -222,7 +222,7 @@ fun WalletLpScanSheet(
               )
               Spacer(Modifier.width(8.dp))
               Text(
-                text = "Scanning On-Chain & Meteora APIs...",
+                text = "Scanning live LP positions...",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
               )
@@ -488,11 +488,11 @@ private fun DiscoveredPositionCard(
             onClick = onImport,
             border = BorderStroke(1.dp, HairlineBorder),
             shape = CircleShape,
-            modifier = Modifier.height(36.dp)
+            modifier = Modifier.height(44.dp)
           ) {
             Text(
               text = "Guard Range",
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.labelMedium,
               color = BoneWhite
             )
           }

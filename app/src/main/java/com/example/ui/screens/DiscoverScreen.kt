@@ -43,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -100,6 +101,7 @@ fun DiscoverScreen(
   onSelectDex: (DexProtocol) -> Unit,
   onSelectScreenerPreset: (ScreenerPreset) -> Unit,
   onSelectSort: (PoolSortOption) -> Unit,
+  onResetScreenerSort: () -> Unit,
   onToggleWalletFilter: () -> Unit,
   onSearchChange: (String) -> Unit,
   onRefresh: () -> Unit,
@@ -284,8 +286,10 @@ fun DiscoverScreen(
               modifier = Modifier.testTag("dex_filter_selector")
             )
 
-            // Sort selector trigger (shows preset's active server ranking when a screener tab is active)
-            val sortLabel = if (uiState.selectedScreenerPreset != ScreenerPreset.ALL_LIVE) {
+            // Sort selector trigger (shows preset's default ranking unless user chose a custom sort)
+            val isDefaultScreenerRanking = uiState.selectedScreenerPreset != ScreenerPreset.ALL_LIVE &&
+              !uiState.hasCustomScreenerSort
+            val sortLabel = if (isDefaultScreenerRanking) {
               uiState.selectedScreenerPreset.sortSummaryLabel
             } else {
               uiState.selectedSort.label
@@ -293,8 +297,9 @@ fun DiscoverScreen(
             CompactSelectorChip(
               label = sortLabel,
               accentDotColor = null,
-              active = uiState.selectedScreenerPreset == ScreenerPreset.ALL_LIVE &&
-                uiState.selectedSort != PoolSortOption.BEST_YIELD,
+              active = uiState.hasCustomScreenerSort ||
+                (uiState.selectedScreenerPreset == ScreenerPreset.ALL_LIVE &&
+                  uiState.selectedSort != PoolSortOption.BEST_YIELD),
               onClick = { showSortPicker = true },
               modifier = Modifier.testTag("sort_selector")
             )
@@ -562,8 +567,48 @@ fun DiscoverScreen(
           modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
         )
         HorizontalDivider(color = HairlineSubtle)
+        if (uiState.selectedScreenerPreset != ScreenerPreset.ALL_LIVE) {
+          val isDefault = !uiState.hasCustomScreenerSort
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("sort_preset_default")
+              .clickable {
+                onResetScreenerSort()
+                showSortPicker = false
+              }
+              .padding(horizontal = 20.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+              Text(
+                text = "${uiState.selectedScreenerPreset.sortSummaryLabel} (Default)",
+                style = MaterialTheme.typography.titleSmall,
+                color = BoneWhite
+              )
+              Text(
+                text = "Default ranking for ${uiState.selectedScreenerPreset.label}",
+                style = MaterialTheme.typography.bodySmall,
+                color = ZincMuted
+              )
+            }
+            if (isDefault) {
+              Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = SignalGreen,
+                modifier = Modifier.size(19.dp)
+              )
+            }
+          }
+        }
         PoolSortOption.entries.forEach { sort ->
-          val selected = uiState.selectedSort == sort && uiState.selectedScreenerPreset == ScreenerPreset.ALL_LIVE
+          val selected = uiState.selectedSort == sort &&
+            (uiState.selectedScreenerPreset == ScreenerPreset.ALL_LIVE || uiState.hasCustomScreenerSort)
           val subtitle = when (sort) {
             PoolSortOption.BEST_YIELD -> "Highest sustainable daily fee per $1k deposited"
             PoolSortOption.MOST_ACTIVE -> "Largest 24-hour trading volume on Solana"
@@ -681,20 +726,26 @@ private fun CompactSearchBar(
       }
 
       if (query.isNotEmpty()) {
-        Box(
+        IconButton(
+          onClick = { onQueryChange("") },
           modifier = Modifier
-            .size(26.dp)
-            .clip(CircleShape)
-            .background(GraphiteElevated)
-            .clickable { onQueryChange("") },
-          contentAlignment = Alignment.Center
+            .size(40.dp)
+            .testTag("discover_clear_search_button")
         ) {
-          Icon(
-            imageVector = Icons.Default.Close,
-            contentDescription = "Clear search",
-            tint = ZincSecondary,
-            modifier = Modifier.size(14.dp)
-          )
+          Box(
+            modifier = Modifier
+              .size(24.dp)
+              .clip(CircleShape)
+              .background(GraphiteElevated),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.Close,
+              contentDescription = "Clear search",
+              tint = ZincSecondary,
+              modifier = Modifier.size(14.dp)
+            )
+          }
         }
       }
     }
@@ -773,7 +824,8 @@ private fun CompactSelectorChip(
 ) {
   Surface(
     modifier = modifier
-      .height(34.dp)
+      .minimumInteractiveComponentSize()
+      .height(38.dp)
       .clip(RoundedCornerShape(10.dp))
       .clickable(onClick = onClick),
     shape = RoundedCornerShape(10.dp),

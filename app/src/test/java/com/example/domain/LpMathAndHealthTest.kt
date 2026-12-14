@@ -485,5 +485,265 @@ class LpMathAndHealthTest {
     assertEquals("$0.0025", LpFormat.usdCompact(0.0025))
     assertEquals("$12.34", LpFormat.usdCompact(12.34))
   }
+
+  @Test
+  fun `isStableOrPeggedPair detects stablecoins and SOL LSTs but rejects volatile pairs`() {
+    assertTrue(LpMathEngine.isStableOrPeggedPair("USDC", "USDT", 1.0001))
+    assertTrue(LpMathEngine.isStableOrPeggedPair("JitoSOL", "SOL", 1.15))
+    assertTrue(LpMathEngine.isStableOrPeggedPair("mSOL", "WSOL", 1.22))
+    assertTrue(LpMathEngine.isStableOrPeggedPair("PYUSD", "USDC", 0.9998))
+    assertTrue(!LpMathEngine.isStableOrPeggedPair("SOL", "USDC", 150.0))
+    assertTrue(!LpMathEngine.isStableOrPeggedPair("BONK", "SOL", 0.00000012))
+    assertTrue(!LpMathEngine.isStableOrPeggedPair("USDC", "USDT", 5.0)) // depegged outlier
+  }
+
+  @Test
+  fun `evaluatePosition supports ultra-tight 0_2 pct stablecoin band without forced widening`() {
+    val eval = LpMathEngine.evaluatePosition(
+      entryRatio = 1.0,
+      currentRatio = 1.0,
+      minRatio = 0.998,
+      maxRatio = 1.002,
+      depositUsd = 10_000.0,
+      volume24hUsd = 5_000_000.0,
+      reserveUsd = 2_000_000.0,
+      feeTierBps = 1,
+      elapsedHours = 24.0
+    )
+    assertEquals(RangeStatus.IN_RANGE, eval.status)
+    assertTrue("Expected high capital efficiency on ±0.2% band", eval.capitalEfficiencyMultiplier >= 20.0)
+    assertTrue("Expected positive daily fee on tight stable band", eval.estimatedDailyFeeUsd > 0.0)
+
+    // Price at 1.003 is strictly above 1.002 (would have been inside if old 1.005 floor widened max to 1.00299)
+    val outHigh = LpMathEngine.evaluatePosition(
+      entryRatio = 1.0,
+      currentRatio = 1.0025,
+      minRatio = 0.998,
+      maxRatio = 1.002,
+      depositUsd = 10_000.0,
+      volume24hUsd = 5_000_000.0,
+      reserveUsd = 2_000_000.0,
+      feeTierBps = 1
+    )
+    assertEquals(RangeStatus.OUT_OF_RANGE_HIGH, outHigh.status)
+  }
+
+  @Test
+  fun `evaluatePosition disables NEAR_EDGE status when nearEdgeBufferPct is zero`() {
+    val withGuard = LpMathEngine.evaluatePosition(
+      entryRatio = 100.0,
+      currentRatio = 114.5, // very close to 115 max
+      minRatio = 85.0,
+      maxRatio = 115.0,
+      depositUsd = 1000.0,
+      volume24hUsd = 500_000.0,
+      reserveUsd = 250_000.0,
+      feeTierBps = 25,
+      nearEdgeBufferPct = 10.0
+    )
+    assertEquals(RangeStatus.NEAR_EDGE, withGuard.status)
+
+    val guardOff = LpMathEngine.evaluatePosition(
+      entryRatio = 100.0,
+      currentRatio = 114.5,
+      minRatio = 85.0,
+      maxRatio = 115.0,
+      depositUsd = 1000.0,
+      volume24hUsd = 500_000.0,
+      reserveUsd = 250_000.0,
+      feeTierBps = 25,
+      nearEdgeBufferPct = 0.0
+    )
+    assertEquals(RangeStatus.IN_RANGE, guardOff.status)
+  }
+
+  @Test
+  fun `calculateDepositPlan handles single-sided ranges above and below spot accurately`() {
+    val dlmmPool = PoolOpportunity(
+      poolAddress = "pool_ss_dlmm",
+      dexId = "meteora",
+      dexProtocol = DexProtocol.METEORA,
+      name = "SOL / USDC",
+      baseSymbol = "SOL",
+      quoteSymbol = "USDC",
+      baseMint = "So11111111111111111111111111111111111111112",
+      quoteMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      basePriceUsd = 100.0,
+      quotePriceUsd = 1.0,
+      pairRatio = 100.0,
+      reserveUsd = 500_000.0,
+      volume5mUsd = 5_000.0,
+      volume1hUsd = 50_000.0,
+      volume6hUsd = 200_000.0,
+      volume24hUsd = 800_000.0,
+      priceChange1hPct = 0.5,
+      priceChange24hPct = 2.0,
+      buysH1 = 40,
+      sellsH1 = 35,
+      buysH24 = 400,
+      sellsH24 = 380,
+      fdvUsd = null,
+      feeTierBps = 20,
+      volToTvlRatio = 1.6,
+      dailyFeePer1kUsd = 5.0,
+      buyPressurePct = 53,
+      healthScore = 82,
+      healthTier = PoolHealthTier.STRONG,
+      healthVerdict = "Strong"
+    )
+
+    // Entire range above spot [110, 140] -> 100% Base (SOL), 0% Quote (USDC)
+    val aboveSpot = LpMathEngine.calculateDepositPlan(
+      pool = dlmmPool,
+      minRatio = 110.0,
+      maxRatio = 140.0,
+      depositUsd = 1000.0,
+      dlmmShape = DlmmShape.SPOT
+    )
+    assertEquals(100, aboveSpot.basePct)
+    assertEquals(0, aboveSpot.quotePct)
+    assertTrue("No bin should be marked active spot when out of bounds", aboveSpot.binBars.none { it.isActiveSpot })
+    assertTrue("All bins should be base-colored above spot", aboveSpot.binBars.none { it.isQuoteSide })
+
+    // Entire range below spot [60, 90] -> 0% Base (SOL), 100% Quote (USDC)
+    val belowSpot = LpMathEngine.calculateDepositPlan(
+      pool = dlmmPool,
+      minRatio = 60.0,
+      maxRatio = 90.0,
+      depositUsd = 1000.0,
+      dlmmShape = DlmmShape.BID_ASK
+    )
+    assertEquals(0, belowSpot.basePct)
+    assertEquals(100, belowSpot.quotePct)
+    assertTrue("All bins should be quote-colored below spot", belowSpot.binBars.all { it.isQuoteSide })
+  }
+
+  @Test
+  fun `inRangeUiState isolates watchlist and closed positions from active portfolio totals and uses real unclaimed fees`() {
+    fun mkEnriched(
+      id: Long,
+      deposit: Double,
+      isWatchlist: Boolean = false,
+      isClosed: Boolean = false,
+      unclaimedFees: Double? = null
+    ): com.example.ui.EnrichedPosition {
+      val entity = com.example.data.local.TrackedPositionEntity(
+        id = id,
+        poolAddress = "pool_$id",
+        dexId = "meteora",
+        dexDisplayName = "Meteora DLMM",
+        pairName = "SOL / USDC",
+        baseMint = "So11111111111111111111111111111111111111112",
+        quoteMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        baseSymbol = "SOL",
+        quoteSymbol = "USDC",
+        depositUsd = deposit,
+        feeTierBps = 20,
+        entryPairRatio = 100.0,
+        minPairRatio = 85.0,
+        maxPairRatio = 115.0,
+        minLiquidityFloorUsd = 100_000.0,
+        maxIlAlertPct = 4.0,
+        isWatchlist = isWatchlist,
+        isOnChainImported = unclaimedFees != null || isClosed,
+        unclaimedFeesUsd = unclaimedFees,
+        isClosedOnChain = isClosed
+      )
+      val eval = LpMathEngine.evaluatePosition(
+        entryRatio = 100.0,
+        currentRatio = 100.0,
+        minRatio = 85.0,
+        maxRatio = 115.0,
+        depositUsd = deposit,
+        volume24hUsd = 500_000.0,
+        reserveUsd = 250_000.0,
+        feeTierBps = 20,
+        elapsedHours = 24.0
+      )
+      return com.example.ui.EnrichedPosition(entity, null, eval, 100.0, 250_000.0, 500_000.0)
+    }
+
+    val state = com.example.ui.InRangeUiState(
+      enrichedPositions = listOf(
+        mkEnriched(id = 1L, deposit = 1_000.0, unclaimedFees = 42.50),
+        mkEnriched(id = 2L, deposit = 5_000.0, isWatchlist = true),
+        mkEnriched(id = 3L, deposit = 3_000.0, isClosed = true, unclaimedFees = 99.0)
+      )
+    )
+
+    assertEquals(2, state.activePositions.size)
+    assertEquals(1, state.openActivePositions.size)
+    assertEquals(1, state.watchlistPositions.size)
+    assertEquals(1_000.0, state.totalDepositUsd, 0.01)
+    assertEquals(42.50, state.totalEarnedFeesUsd, 0.01)
+    assertEquals(1, state.inRangeCount)
+    assertTrue(state.hasRealUnclaimedFees)
+    assertTrue(state.hasImportedOnChainPositions)
+  }
+
+  @Test
+  fun `extractSharedSolanaAddress ignores 88-char tx signatures and extracts valid 32-byte pubkeys`() {
+    val txSig = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW"
+    val realMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    assertEquals(null, com.example.ui.InRangeViewModel.extractSharedSolanaAddress("https://solscan.io/tx/$txSig"))
+    assertEquals(
+      realMint,
+      com.example.ui.InRangeViewModel.extractSharedSolanaAddress("Check this pool: https://app.meteora.ag/dlmm/$realMint?ref=inrange")
+    )
+  }
+
+  @Test
+  fun `Discover screener tab preserves default ranking and applies custom sort when selected`() {
+    fun mkPool(addr: String, tvl: Double, vol24h: Double) = PoolOpportunity(
+      poolAddress = addr,
+      dexId = "meteora",
+      dexProtocol = DexProtocol.METEORA,
+      name = "SOL / USDC",
+      baseSymbol = "SOL",
+      quoteSymbol = "USDC",
+      baseMint = "So11111111111111111111111111111111111111112",
+      quoteMint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      basePriceUsd = 100.0,
+      quotePriceUsd = 1.0,
+      pairRatio = 100.0,
+      reserveUsd = tvl,
+      volume5mUsd = vol24h / 288.0,
+      volume1hUsd = vol24h / 24.0,
+      volume6hUsd = vol24h / 4.0,
+      volume24hUsd = vol24h,
+      priceChange1hPct = 0.2,
+      priceChange24hPct = 1.2,
+      buysH1 = 10,
+      sellsH1 = 8,
+      buysH24 = 100,
+      sellsH24 = 80,
+      fdvUsd = 10_000_000.0,
+      feeTierBps = 20,
+      dailyFeePer1kUsd = 12.0,
+      volToTvlRatio = vol24h / tvl,
+      buyPressurePct = 55,
+      healthScore = 85,
+      healthTier = PoolHealthTier.STRONG,
+      healthVerdict = "Strong liquidity & healthy flow"
+    )
+
+    val pSmallTvl = mkPool("pool_first", tvl = 50_000.0, vol24h = 200_000.0)
+    val pBigTvl = mkPool("pool_second", tvl = 500_000.0, vol24h = 100_000.0)
+
+    // Default screener mode preserves server order
+    val defaultState = com.example.ui.InRangeUiState(
+      selectedScreenerPreset = ScreenerPreset.SAFE_YIELD,
+      hasCustomScreenerSort = false,
+      selectedSort = PoolSortOption.DEEPEST_TVL,
+      screenerPools = listOf(pSmallTvl, pBigTvl)
+    )
+    assertEquals("pool_first", defaultState.filteredDiscoverPools.first().poolAddress)
+
+    // Custom sort re-orders screener pools without leaving SAFE_YIELD
+    val sortedState = defaultState.copy(hasCustomScreenerSort = true)
+    assertEquals("pool_second", sortedState.filteredDiscoverPools.first().poolAddress)
+  }
 }
+
+
 
