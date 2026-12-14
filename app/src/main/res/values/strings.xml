@@ -24,4 +24,5 @@
     <string name="widget_empty_dash">—</string>
     <string name="widget_empty_bounds">Tap to open Range Lab</string>
     <string name="widget_action_swap">Swap</string>
+    <string name="prefs_powered_by_coingecko">Powered by CoinGecko API</string>
 </resources>

@@ -143,7 +143,7 @@ fun RebalanceSwapSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Rebalance via Jupiter",
+            text = "Token Swap · Jupiter",
             style = MaterialTheme.typography.headlineSmall,
             color = BoneWhite
           )
@@ -157,9 +157,16 @@ fun RebalanceSwapSheet(
               style = MaterialTheme.typography.labelMedium,
               color = ZincSecondary
             )
+            if (state.poolAddress.isNotBlank()) {
+              SignalPill(
+                text = protocol.shortTag,
+                foreground = dexTintColor(protocol),
+                background = GraphiteElevated
+              )
+            }
             SignalPill(
-              text = protocol.shortTag,
-              foreground = dexTintColor(protocol),
+              text = "Wallet Spot",
+              foreground = ZincSecondary,
               background = GraphiteElevated
             )
           }
@@ -176,6 +183,27 @@ fun RebalanceSwapSheet(
             tint = ZincSecondary
           )
         }
+      }
+
+      // Concise LP vs. Spot Swap clarification strip
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MatteBlack,
+        border = BorderStroke(0.8.dp, HairlineSubtle),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("rebalance_workflow_note")
+      ) {
+        Text(
+          text = if (state.poolAddress.isNotBlank()) {
+            "Swaps spot tokens in your wallet to match your target split — does not deposit into the pool. Deposit or withdraw liquidity on ${protocol.shortTag} next."
+          } else {
+            "Executes a spot token swap via Jupiter directly inside your connected Solana wallet."
+          },
+          style = MaterialTheme.typography.labelSmall,
+          color = ZincSecondary,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+        )
       }
 
       // You Pay card
@@ -545,7 +573,7 @@ fun RebalanceSwapSheet(
         }
       }
 
-      // Primary MWA Swap CTA
+      // Primary MWA Spot Swap CTA
       Button(
         onClick = onExecuteSwap,
         enabled = isMainnet && !isBusyMwa && !state.isQuoting && state.quote != null,
@@ -565,32 +593,39 @@ fun RebalanceSwapSheet(
           text = when {
             !isMainnet -> "Switch to Mainnet to Swap"
             isBusyMwa -> "Awaiting Wallet Signature..."
-            else -> "Swap via Solana Wallet"
+            else -> "Swap ${state.inputSymbol} → ${state.outputSymbol} in Wallet"
           },
           style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
         )
       }
 
-      // Deep-link directly to pool on DEX to re-deploy liquidity
+      // Step 2: Deep-link directly to pool on DEX to deposit, withdraw, or re-open LP
       if (state.poolAddress.isNotBlank()) {
-        TextButton(
+        OutlinedButton(
           onClick = { onOpenExternalUrl(protocol.poolDeepLinkUrl(state.poolAddress)) },
+          border = BorderStroke(1.dp, HairlineBorder),
+          shape = RoundedCornerShape(14.dp),
           modifier = Modifier
-            .align(Alignment.CenterHorizontally)
+            .fillMaxWidth()
+            .height(48.dp)
             .testTag("rebalance_open_dex_button")
         ) {
+          Text(
+            text = "Next · Manage LP on ${protocol.shortTag}",
+            style = MaterialTheme.typography.labelLarge,
+            color = BoneWhite,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Spacer(Modifier.width(6.dp))
           Icon(
             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
             contentDescription = null,
             tint = ZincSecondary,
             modifier = Modifier.size(15.dp)
-          )
-          Spacer(Modifier.width(6.dp))
-          Text(
-            text = "Open pool on ${protocol.displayName}",
-            style = MaterialTheme.typography.labelMedium,
-            color = ZincSecondary
           )
         }
       }
@@ -792,20 +827,33 @@ fun PreferencesSheet(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
           ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Text(
+                text = "Data Feed",
+                style = MaterialTheme.typography.labelLarge,
+                color = BoneWhite
+              )
+              SignalPill(
+                text = "Live",
+                foreground = SignalGreen,
+                background = SignalGreenBg,
+                showDot = true
+              )
+            }
             Text(
-              text = "Data Feed",
-              style = MaterialTheme.typography.labelLarge,
-              color = BoneWhite
-            )
-            SignalPill(
-              text = "Live",
-              foreground = SignalGreen,
-              background = SignalGreenBg,
-              showDot = true
+              text = stringResource(R.string.prefs_powered_by_coingecko),
+              style = MaterialTheme.typography.labelSmall,
+              color = ZincMuted,
+              modifier = Modifier.testTag("prefs_coingecko_attribution")
             )
           }
           OutlinedButton(
