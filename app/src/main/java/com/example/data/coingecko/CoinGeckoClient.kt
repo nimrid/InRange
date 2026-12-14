@@ -1250,10 +1250,15 @@ class CoinGeckoClient(
   ): String? {
     if (includedAttrs != null && !includedAttrs.isNull("image_url")) {
       val raw = includedAttrs.optString("image_url", "").trim()
-      if ((raw.startsWith("https://") || raw.startsWith("http://")) &&
-        !raw.contains("missing.png", ignoreCase = true)
+      val normalized = when {
+        raw.startsWith("ipfs://", ignoreCase = true) ->
+          "https://ipfs.io/ipfs/${raw.substring(7).trimStart('/')}"
+        else -> raw
+      }
+      if ((normalized.startsWith("https://") || normalized.startsWith("http://")) &&
+        !normalized.contains("missing.png", ignoreCase = true)
       ) {
-        return raw
+        return normalized
       }
     }
     return when (mint) {

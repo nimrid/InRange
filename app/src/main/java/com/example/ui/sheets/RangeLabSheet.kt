@@ -1107,9 +1107,8 @@ fun RangeLabSheet(
           onClick = onOpenRebalance,
           border = BorderStroke(0.8.dp, HairlineBorder),
           shape = RoundedCornerShape(13.dp),
-          contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
           modifier = Modifier
-            .weight(0.32f)
             .height(48.dp)
             .testTag("open_rebalance_from_lab_button")
         ) {
@@ -1117,14 +1116,15 @@ fun RangeLabSheet(
             imageVector = Icons.Default.SwapHoriz,
             contentDescription = null,
             tint = BoneWhite,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(16.dp)
           )
           Spacer(Modifier.width(5.dp))
           Text(
             text = "Swap",
             style = MaterialTheme.typography.labelLarge,
             color = BoneWhite,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
           )
         }
 
@@ -1164,8 +1164,9 @@ fun RangeLabSheet(
             contentColor = MatteBlack
           ),
           shape = RoundedCornerShape(13.dp),
+          contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
           modifier = Modifier
-            .weight(0.68f)
+            .weight(1f)
             .height(48.dp)
             .testTag("save_range_position_button")
         ) {
@@ -1174,7 +1175,7 @@ fun RangeLabSheet(
             contentDescription = null,
             modifier = Modifier.size(16.dp)
           )
-          Spacer(Modifier.width(7.dp))
+          Spacer(Modifier.width(6.dp))
           Text(
             text = when {
               state.isEditingWatchlist -> "Move to Active"
@@ -1183,7 +1184,8 @@ fun RangeLabSheet(
             },
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
           )
         }
       }

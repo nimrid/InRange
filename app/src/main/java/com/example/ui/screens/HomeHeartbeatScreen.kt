@@ -1114,7 +1114,9 @@ private fun PositionHeartbeatCard(
                 Text(
                   text = "Swap",
                   style = MaterialTheme.typography.labelSmall,
-                  color = BoneWhite
+                  color = BoneWhite,
+                  maxLines = 1,
+                  softWrap = false
                 )
               }
             }

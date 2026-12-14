@@ -71,8 +71,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Context
+import coil.ImageLoader
 import coil.compose.SubcomposeAsyncImage
+import coil.decode.SvgDecoder
 import coil.request.ImageRequest
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import com.example.R
 import com.example.domain.DexProtocol
 import com.example.domain.OhlcvCandle
@@ -515,6 +520,40 @@ private fun subtleMonogramSurface(symbol: String): Color {
   return palette[idx]
 }
 
+private object InRangeImageLoader {
+  @Volatile
+  private var cached: ImageLoader? = null
+
+  fun get(context: Context): ImageLoader {
+    return cached ?: synchronized(this) {
+      cached ?: ImageLoader.Builder(context.applicationContext)
+        .components {
+          add(SvgDecoder.Factory())
+        }
+        .okHttpClient {
+          OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+              val req = chain.request().newBuilder()
+                .header(
+                  "Accept",
+                  "image/webp,image/png,image/jpeg,image/svg+xml,image/*;q=0.8"
+                )
+                .header("User-Agent", "InRange-Android/1.0")
+                .build()
+              chain.proceed(req)
+            }
+            .build()
+        }
+        .respectCacheHeaders(false)
+        .crossfade(true)
+        .build()
+        .also { cached = it }
+    }
+  }
+}
+
 @Composable
 private fun SingleTokenCircle(
   symbol: String,
@@ -525,7 +564,15 @@ private fun SingleTokenCircle(
   borderWidth: Dp = 1.dp,
   offsetMonogramForBadge: Boolean = false
 ) {
-  val cleanUrl = imageUrl?.takeIf { it.startsWith("http") }
+  val cleanUrl = remember(imageUrl) {
+    val raw = imageUrl?.trim().orEmpty()
+    when {
+      raw.startsWith("ipfs://", ignoreCase = true) ->
+        "https://ipfs.io/ipfs/${raw.substring(7).trimStart('/')}"
+      raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
+      else -> null
+    }
+  }
   val fontSizeSp = if (size >= 32.dp) 11.5.sp else 7.sp
   val initials = symbol.trim().filter { it.isLetterOrDigit() }.take(2).uppercase().ifBlank { "?" }
   val fallbackBg = remember(symbol) { subtleMonogramSurface(symbol) }
@@ -554,6 +601,7 @@ private fun SingleTokenCircle(
       )
     } else {
       val context = LocalContext.current
+      val imageLoader = remember(context) { InRangeImageLoader.get(context) }
       SubcomposeAsyncImage(
         model = remember(cleanUrl) {
           ImageRequest.Builder(context)
@@ -561,6 +609,7 @@ private fun SingleTokenCircle(
             .crossfade(true)
             .build()
         },
+        imageLoader = imageLoader,
         contentDescription = "$symbol token logo",
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize(),
