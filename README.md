@@ -4,6 +4,31 @@
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="public/assets/aistudio/screenshot_1_f7261a88.png" alt="Discover Pools across 9 Solana DEXs" width="200" /><br />
+      <sub><b>Discover Pools</b></sub>
+    </td>
+    <td align="center">
+      <img src="public/assets/aistudio/screenshot_2_cc77ec1c.png" alt="Range Lab interactive chart and range bounds" width="200" /><br />
+      <sub><b>Range Lab &amp; Chart</b></sub>
+    </td>
+    <td align="center">
+      <img src="public/assets/aistudio/screenshot_3_27b019a2.png" alt="Deposit Split, Pool Verdict, and Live Market Flow" width="200" /><br />
+      <sub><b>Deposit Split &amp; Live Flow</b></sub>
+    </td>
+    <td align="center">
+      <img src="public/assets/aistudio/screenshot_1_ade6009e.png" alt="Background Range Alerts and MWA Wallet" width="200" /><br />
+      <sub><b>Alerts &amp; Wallet</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Key Features
 
 - **Home Heartbeat (Active Ranges & Watchlist)**
@@ -25,6 +50,31 @@
 - **Jupiter Swaps via Mobile Wallet Adapter (MWA 2.0)**
   - Connects non-custodially to Phantom, Solflare, Jupiter Mobile, or Seeker Seed Vault.
   - Pre-fills exact **Ratio-Prep** or **Post-Exit Rebalance** swaps via Jupiter Swap API v1 (`lite-api.jup.ag/swap/v1`) and links straight to the native DEX pool to open, adjust, or close liquidity positions.
+
+---
+
+## How CoinGecko API is Used
+
+CoinGecko Pro On-Chain API powers all live market, pool, and analytics data in InRange (routed through [`proxy/worker.js`](proxy/worker.js) so no API keys ever ship in the APK):
+
+- **Multi-DEX Discovery & Screener:** Queries `/pools/megafilter`, `/networks/solana/dexes/{dex}/pools`, `/networks/solana/pools`, `/trending_pools`, `/new_pools`, `/search/pools`, and `/networks/solana/tokens/{mint}/pools` across 9 Solana DEXs (with `include=base_token,quote_token,dex` for token metadata and logos).
+- **OHLCV Charts & Time-in-Range Backtesting:** Pulls `/networks/solana/pools/{address}/ohlcv/{timeframe}` (`15m`, `1h`, `1d`) to render Range Lab's scrubbable candlestick chart, intra-candle wick breach markers, and historical Time-in-Range percentages.
+- **Live Market Flow & WebSocket Streaming:** Combines `/pools/{address}/trades` and `/pools/{address}/liquidity_events` with real-time CoinGecko Pro WebSocket channels (`G2` live trades, `G3` live candles, `G5` live pool stats) inside Range Lab.
+- **Token & Pool Intel:** Fetches `/pools/{address}/info`, `/tokens/{address}/holders_chart`, `/tokens/{address}/top_holders`, and `/tokens/{address}/top_traders` for holder distribution, whale concentration, and venue comparison.
+- **Batch Portfolio & Alert Sweeps:** Refreshes tracked LP positions in batches via `/networks/solana/pools/multi/{addresses}` to power Home Heartbeat, the 4×2 home widget, and periodic background alert checks.
+
+---
+
+## How Solana Mobile is Used
+
+InRange is built natively for Android and Solana Seeker using Kotlin, Jetpack Compose, and the Solana Mobile stack:
+
+- **Mobile Wallet Adapter 2.0 (MWA) & SIWS:** Connects non-custodially to **Seeker Seed Vault**, Phantom, Solflare, and Jupiter Mobile (`MwaWalletManager.kt`) for account authorization, Sign-In With Solana (SIWS), and on-device signing of Jupiter `VersionedTransaction` swaps.
+- **On-Chain Solana RPC & Wallet LP Scanner:** Reads live SOL, SPL, and Token-2022 balances, discovers and syncs open LP positions across Meteora DLMM, Meteora DAMM v2, Raydium CLMM, and Orca Whirlpools (`WalletLpScanner.kt`), and tracks swap confirmation status on-chain.
+- **Seeker / Mobile-Native UX:**
+  - **Background Range Alerts:** Periodic `WorkManager` sweeps fire push notifications on range exits, near-edge warnings, IL spikes, and TVL drops — each deep-linking straight into Jupiter Swap.
+  - **4×2 Home Screen Widget:** Glanceable live LP range widget (`InRangeWidgetProvider.kt`) with 1-tap pinning from **Preferences**.
+  - **Android Share-Sheet (`ACTION_SEND`):** Share any Solana mint, pool address, or DEX link from X or Telegram directly into InRange to open Range Lab immediately.
 
 ---
 
