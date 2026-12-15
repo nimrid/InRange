@@ -17,3 +17,10 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+
+# Demo video project, raw captures & rendered media
+demo-video/
+*.mp4
+*.mov
+*.webm
+*.wav
